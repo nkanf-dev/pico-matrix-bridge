@@ -15,7 +15,7 @@ import zipfile
 from analysis import (ROOT, KEYS, baseline, callback_evidence, candidates, checked, derive, embedded_signer,
                       fingerprint, native_context, reference, sample, text_section)
 from agent import run_agent
-from observation import MetadataObservationError, download_info
+from observation import MetadataObservationError, auth_payload, download_info
 
 TARGET_ID = '3540'
 MAX_APK = 2 * 1024**3
@@ -63,7 +63,7 @@ def observed():
     checked(bool(raw), 'PICO_AUTH_JSON is missing')
     client = PicoStoreClient()
     target = StoreTarget(TARGET_ID, 'VirtualDesktop.Android', 'Virtual Desktop')
-    item = download_info(client, target, PicoAuth(**json.loads(raw)))
+    item = download_info(client, target, PicoAuth(**auth_payload(raw)))
     return client, target, item
 
 
@@ -71,7 +71,7 @@ def acquire(client, target, version, apk):
     from pico_store_lab.protocol import PicoAuth
     raw = os.environ.get('PICO_AUTH_JSON')
     checked(bool(raw), 'PICO_AUTH_JSON is missing; renew the PICO session in the vd-adaptation environment')
-    auth = PicoAuth(**json.loads(raw))
+    auth = PicoAuth(**auth_payload(raw))
     # No automatic purchase or entitlement mutation.
     info = download_info(client, target, auth)
     checked(info.version_code == version and 0 < info.size <= MAX_APK, 'Download metadata changed or exceeds 2 GiB')

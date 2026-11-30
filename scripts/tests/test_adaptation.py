@@ -118,6 +118,64 @@ class MetadataObservation(unittest.TestCase):
             self.assertNotIn('PRIVATE', text)
             client.assert_called_once()
 
+    @unittest.skipUnless(importlib.util.find_spec('pico_store_lab'), 'requires PICO SDK')
+    def test_watch_stops_immediately_on_session_or_entitlement_rejection_and_accepts_global_region(self):
+        import tempfile
+        import watch
+        client = Mock()
+        client.download_info.side_effect = ValueError('PICO download info failed: 110001')
+        with (tempfile.TemporaryDirectory() as temp,
+                patch.dict(os.environ, {'PICO_AUTH_JSON': '{"uid":"1","cookies":{"sid_tt":"PRIVATE"},"region":"global"}'}),
+                patch('watch.PicoStoreClient', return_value=client),
+                patch('sys.argv', ['watch.py', '--output', str(Path(temp) / 'result')])):
+            with self.assertRaises(observation.MetadataObservationError):
+                watch.main()
+            text = (Path(temp) / 'result/report.json').read_text()
+            report = json.loads(text)
+            self.assertEqual(client.download_info.call_count, 1)
+            self.assertEqual(report['observation'], {'category': 'session_or_entitlement', 'attempts': 1, 'serviceCode': 110001})
+            self.assertIn('renew PICO_AUTH_JSON', report['reason'])
+            self.assertNotIn('PRIVATE', text)
+
+    @unittest.skipUnless(importlib.util.find_spec('pico_store_lab'), 'requires PICO SDK')
+    def test_configure_secrets_strips_region_and_rejects_expired_session(self):
+        import dataclasses
+        import tempfile
+        import configure_secrets
+        models = {'providers': {'gpt-kanglives': {
+            'baseUrl': 'https://gpt.kanglives.top/v1', 'api': 'openai-completions', 'apiKey': 'test-key'}}}
+        @dataclasses.dataclass
+        class AuthWithRegion:
+            uid: str = '42'
+            x_tt_token: str = ''
+            cookies: dict = dataclasses.field(default_factory=lambda: {'sessionid': 'SECRET'})
+            region: str = 'global'
+        with tempfile.TemporaryDirectory() as temp:
+            models_path = Path(temp) / 'models.json'
+            models_path.write_text(json.dumps(models))
+            client = Mock()
+            client.download_info.return_value = SimpleNamespace(version_code=10728)
+            with (patch('configure_secrets.load', return_value=AuthWithRegion()),
+                    patch('configure_secrets.PicoStoreClient', return_value=client),
+                    patch('configure_secrets.subprocess.run') as gh_set,
+                    patch('builtins.print'),
+                    patch('sys.argv', ['configure_secrets.py', '--models', str(models_path)])):
+                configure_secrets.main()
+            uploaded = {c.args[0][3]: json.loads(c.kwargs['input'].decode()) if c.args[0][3] == 'PICO_AUTH_JSON' else c.kwargs['input'].decode()
+                        for c in gh_set.call_args_list}
+            self.assertEqual(uploaded['KANGLIVES_API_KEY'], 'test-key')
+            self.assertEqual(uploaded['PICO_AUTH_JSON'], {'uid': '42', 'x_tt_token': '', 'cookies': {'sessionid': 'SECRET'}})
+
+            client.download_info.side_effect = ValueError('PICO download info failed: 110001')
+            with (patch('configure_secrets.load', return_value=AuthWithRegion()),
+                    patch('configure_secrets.PicoStoreClient', return_value=client),
+                    patch('configure_secrets.subprocess.run') as gh_set,
+                    patch('sys.argv', ['configure_secrets.py', '--models', str(models_path)])):
+                with self.assertRaises(SystemExit) as exited:
+                    configure_secrets.main()
+                self.assertIn('110001', str(exited.exception))
+                gh_set.assert_not_called()
+
 
 @unittest.skipUnless(DEPS, 'requires pinned adaptation dependencies')
 class InputIdentity(unittest.TestCase):

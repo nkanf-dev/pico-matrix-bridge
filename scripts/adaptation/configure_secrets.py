@@ -6,7 +6,10 @@ import os
 from pathlib import Path
 import subprocess
 from dataclasses import asdict
+from pico_store_lab.client import PicoStoreClient
 from pico_store_lab.credentials import load
+from pico_store_lab.protocol import PicoAuth, StoreTarget
+from observation import MetadataObservationError, auth_payload, download_info
 
 
 def main():
@@ -25,7 +28,12 @@ def main():
     if key.startswith('!'):
         raise SystemExit('Shell-based secret resolvers are not executed by this helper')
     key = os.environ.get(key, key)
-    for name, value in [('KANGLIVES_API_KEY', key), ('PICO_AUTH_JSON', json.dumps(asdict(load())))]:
+    try:
+        payload = auth_payload(asdict(load()))
+        download_info(PicoStoreClient(), StoreTarget('3540', 'VirtualDesktop.Android'), PicoAuth(**payload))
+    except (MetadataObservationError, ValueError, RuntimeError) as error:
+        raise SystemExit(f'{error}; renew the local PICO sign-in before updating CI secrets') from None
+    for name, value in [('KANGLIVES_API_KEY', key), ('PICO_AUTH_JSON', json.dumps(payload))]:
         subprocess.run(['gh', 'secret', 'set', name, '--repo', args.repo, '--env', 'vd-adaptation'],
                        input=value.encode(), check=True, stdout=subprocess.DEVNULL)
     print('Updated the two encrypted vd-adaptation environment secrets.')

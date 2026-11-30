@@ -10,7 +10,7 @@ import zipfile
 from pico_store_lab.client import PicoStoreClient
 from pico_store_lab.protocol import PicoAuth, StoreTarget
 from policy import require, read_json
-from observation import MetadataObservationError, download_info
+from observation import MetadataObservationError, auth_payload, download_info
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -49,7 +49,7 @@ def main():
     baseline = read_json(ROOT / 'profiles/vd/adaptation-baseline.json')
     raw = os.environ.get('PICO_AUTH_JSON')
     require(bool(raw), 'PICO session is missing')
-    auth = PicoAuth(**json.loads(raw))
+    auth = PicoAuth(**auth_payload(raw))
     try:
         info = download_info(PicoStoreClient(), StoreTarget('3540', 'VirtualDesktop.Android'), auth)
     except MetadataObservationError as error:

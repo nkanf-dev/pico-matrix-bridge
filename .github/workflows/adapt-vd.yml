@@ -62,9 +62,24 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Show observation
+        if: always()
         env:
           STATE: ${{ steps.watch.outputs.state }}
-        run: echo "VD observation — $STATE" >> "$GITHUB_STEP_SUMMARY"
+          REPORT_PATH: ${{ runner.temp }}/vd-watch/report.json
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          state = os.environ.get('STATE') or 'failed'
+          line = f'VD observation — {state}'
+          report = Path(os.environ['REPORT_PATH'])
+          if report.exists():
+              data = json.loads(report.read_text())
+              if data.get('reason'):
+                  line += f": {data['reason']}"
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write(line + '\n')
+          PY
 
   analyze:
     needs: observe
