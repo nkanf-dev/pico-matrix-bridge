@@ -1,13 +1,13 @@
 {
-  "apkBytes": 1253110764,
-  "apkMd5": "4680162c5cde3ca8247ffcf867b7f722",
-  "assemblyCount": 185,
+  "apkBytes": 1251434733,
+  "apkMd5": "dbb2ac547c7fa7f7b8cf4af684119eb9",
+  "assemblyCount": 182,
   "gates": [
     {
       "assembly": "VirtualDesktop.Android.dll",
-      "instructionCount": 127,
+      "instructionCount": 136,
       "method": "OnCreate",
-      "sha256": "18056d0f812728da8801b89b5bf7dbbd950fe6ca5c8796d8471fd264da07ea6f",
+      "sha256": "cd0024729d7c2fa8181d10f9113da930baeca08f5baf3c1300c94ed2341755d4",
       "token": "0x06000018",
       "type": "VirtualDesktop.VrApp"
     },
@@ -31,7 +31,7 @@
       "assembly": "VirtualDesktop.Mobile.dll",
       "instructionCount": 109,
       "method": ".ctor",
-      "sha256": "d5be65c7de61d29b28eaf1379b80aa2fa1ad26ed5052114a337a52c681aa1ae9",
+      "sha256": "1bc178434560b15cc43985de613e67326cd53d2a931e99d81386fd88281cc73c",
       "token": "0x060002b8",
       "type": "VirtualDesktop.Mobile.Keyboard"
     },
@@ -40,11 +40,11 @@
       "instructionCount": 29,
       "method": "<GetHasValidIdentityAsync>b__478_0",
       "sha256": "f39a80021c5004d52645846c3e37857e31196641ea7fb09c5dc5ae64d07d1eb2",
-      "token": "0x060007f2",
+      "token": "0x06000824",
       "type": "VirtualDesktop.Mobile.UserSettings"
     }
   ],
-  "inputSha256": "4825d10f14cc071e8ceeded95a3f5c77666e5f0a875609236f518d51afe540f5",
+  "inputSha256": "adba8a7f234fa39b389fb783b0fca52ba065f5c7816f80d107819c04b93d3956",
   "native": [
     {
       "context": [
@@ -329,10 +329,10 @@
       "method": "UserSettings::<GetHasValidIdentityAsync>b__478_0"
     }
   ],
-  "profileSha256": "e4587a136f9f2a2b7e529bb5a9c1d1f75cb6ea237db35410e626fc5cab5e1885",
+  "profileSha256": "154ceead7d33e77266dd4a4019408a8722f85f9bedcde02f394a29af322b6a05",
   "schema": 1,
   "stableEntries": {
-    "classes.dex": "beb8baf5dfcf4132cb4ec7a003abd4fbc1b7a0cc425b213843a92086579990b8",
-    "resources.arsc": "1bece49a935178130249144ff5601596e94a8adf0df82459d59b0663c690c0b7"
+    "classes.dex": "fc4610f742d2e141a1b56f69991d10249c6372ee483b07eda0fc7e170a5d538b",
+    "resources.arsc": "a84be19b0a88e0eba78c7d1ff9f459a0ad8f4dabbcc6599e8bd2ce5164ca4d44"
   }
 }
