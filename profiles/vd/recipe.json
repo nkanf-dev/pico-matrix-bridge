@@ -252,5 +252,53 @@
         "methodToken": "0x06000824"
       }
     ]
-  }
+  },
+  "disabledAot": [
+    {
+      "entry": "lib/arm64-v8a/libaot-Pico.Platform.dll.so",
+      "assembly": "Pico.Platform.dll",
+      "mvid": "400B72BE-B472-4A67-BEDA-49C5605C1AFF",
+      "sha256": "a108f01a4862aa12fd1558c0e8e75220b3c45ae34863f6e4da044fb70dbb35fc",
+      "patches": [
+        {
+          "offset": 16560,
+          "expectedHex": "bb000000",
+          "replacementHex": "00000000"
+        },
+        {
+          "offset": 5578,
+          "expectedHex": "34303042373242452d423437322d344136372d424544412d343943353630354331414646",
+          "replacementHex": "30303030303030302d303030302d303030302d303030302d303030303030303030303030"
+        },
+        {
+          "offset": 7696,
+          "expectedHex": "34303042373242452d423437322d344136372d424544412d343943353630354331414646",
+          "replacementHex": "30303030303030302d303030302d303030302d303030302d303030303030303030303030"
+        }
+      ]
+    },
+    {
+      "entry": "lib/arm64-v8a/libaot-VirtualDesktop.Android.dll.so",
+      "assembly": "VirtualDesktop.Android.dll",
+      "mvid": "FE49F0C4-18EC-46DE-8CF8-6D98EED78C44",
+      "sha256": "7ea5b5fe87751e2c7e1dd8418aa09bcc1d5185d98b51035ac8ab942d9374d0ca",
+      "patches": [
+        {
+          "offset": 49824,
+          "expectedHex": "bb000000",
+          "replacementHex": "00000000"
+        },
+        {
+          "offset": 9635,
+          "expectedHex": "46453439463043342d313845432d343644452d384346382d364439384545443738433434",
+          "replacementHex": "30303030303030302d303030302d303030302d303030302d303030303030303030303030"
+        },
+        {
+          "offset": 16632,
+          "expectedHex": "46453439463043342d313845432d343644452d384346382d364439384545443738433434",
+          "replacementHex": "30303030303030302d303030302d303030302d303030302d303030303030303030303030"
+        }
+      ]
+    }
+  ]
 }
