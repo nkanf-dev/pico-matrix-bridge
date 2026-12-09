@@ -59,7 +59,15 @@
     "originalCertificateSha256": "d9960a7acc36666aad24e13369ec56aa2efc980a2d8eb3318a57ecaa50e64c8b",
     "sha256": "0040e66987d3a7da013d13f5f84de33ae8f41507c8b02e112ab4572ce8ccde34",
     "storeVersion": "0x80010002",
-    "type": "VirtualDesktop.VrApp"
+    "type": "VirtualDesktop.VrApp",
+    "packageLengthChecks": [
+      {
+        "type": "VirtualDesktop.AndroidNativeWindow",
+        "method": "set_Surface",
+        "expectedLength": 22,
+        "count": 1
+      }
+    ]
   },
   "managedSignerHashes": {
     "assembly": "VirtualDesktop.Mobile.dll",

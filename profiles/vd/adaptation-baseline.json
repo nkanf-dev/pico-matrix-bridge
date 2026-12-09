@@ -1,52 +1,63 @@
 {
-  "apkBytes": 1251434733,
+  "schema": 1,
+  "inputSha256": "adba8a7f234fa39b389fb783b0fca52ba065f5c7816f80d107819c04b93d3956",
   "apkMd5": "dbb2ac547c7fa7f7b8cf4af684119eb9",
+  "apkBytes": 1251434733,
   "assemblyCount": 182,
   "gates": [
     {
       "assembly": "VirtualDesktop.Android.dll",
-      "instructionCount": 136,
+      "type": "VirtualDesktop.VrApp",
       "method": "OnCreate",
       "sha256": "cd0024729d7c2fa8181d10f9113da930baeca08f5baf3c1300c94ed2341755d4",
       "token": "0x06000018",
-      "type": "VirtualDesktop.VrApp"
+      "instructionCount": 136
+    },
+    {
+      "assembly": "VirtualDesktop.Android.dll",
+      "type": "VirtualDesktop.AndroidNativeWindow",
+      "method": "set_Surface",
+      "sha256": "2eab24c953782fe18166be6a5b843ce59828a1103c9b39fe15a68060b5efb047",
+      "token": "0x06000007",
+      "instructionCount": 70
     },
     {
       "assembly": "Pico.Platform.dll",
-      "instructionCount": 57,
+      "type": "Pico.Platform.PlatformInitialize",
       "method": ".ctor",
       "sha256": "8b96a8925a8d4aee7221f7e51f70b55dfea636696a05fdf94b5020d001b388a1",
       "token": "0x06000027",
-      "type": "Pico.Platform.PlatformInitialize"
+      "instructionCount": 57
     },
     {
       "assembly": "VirtualDesktop.Mobile.dll",
-      "instructionCount": 48,
+      "type": "VirtualDesktop.Mobile.InputSystem",
       "method": ".ctor",
       "sha256": "83709575930ef569f2f69d54c7f578cd6af1c9ba142c101f7ee6ebd02494c21f",
       "token": "0x060002b5",
-      "type": "VirtualDesktop.Mobile.InputSystem"
+      "instructionCount": 48
     },
     {
       "assembly": "VirtualDesktop.Mobile.dll",
-      "instructionCount": 109,
+      "type": "VirtualDesktop.Mobile.Keyboard",
       "method": ".ctor",
       "sha256": "1bc178434560b15cc43985de613e67326cd53d2a931e99d81386fd88281cc73c",
       "token": "0x060002b8",
-      "type": "VirtualDesktop.Mobile.Keyboard"
+      "instructionCount": 109
     },
     {
       "assembly": "VirtualDesktop.Mobile.dll",
-      "instructionCount": 29,
+      "type": "VirtualDesktop.Mobile.UserSettings",
       "method": "<GetHasValidIdentityAsync>b__478_0",
       "sha256": "f39a80021c5004d52645846c3e37857e31196641ea7fb09c5dc5ae64d07d1eb2",
       "token": "0x06000824",
-      "type": "VirtualDesktop.Mobile.UserSettings"
+      "instructionCount": 29
     }
   ],
-  "inputSha256": "adba8a7f234fa39b389fb783b0fca52ba065f5c7816f80d107819c04b93d3956",
   "native": [
     {
+      "method": "InputSystem::.ctor",
+      "contextSha256": "26d716ed4380ae9b34186def8ecacacf38066b897f86197c43aac3a389116f10",
       "context": [
         [
           "blr",
@@ -136,11 +147,11 @@
           "cbnz",
           "x1, <relative:168>"
         ]
-      ],
-      "contextSha256": "26d716ed4380ae9b34186def8ecacacf38066b897f86197c43aac3a389116f10",
-      "method": "InputSystem::.ctor"
+      ]
     },
     {
+      "method": "Keyboard::.ctor",
+      "contextSha256": "0dd2f7fef6f5766ad31b82618d840b35650357c21392a1cedfa6b1abcb9d93ae",
       "context": [
         [
           "mov",
@@ -230,11 +241,11 @@
           "str",
           "w8, [x19, #0x4f4]"
         ]
-      ],
-      "contextSha256": "0dd2f7fef6f5766ad31b82618d840b35650357c21392a1cedfa6b1abcb9d93ae",
-      "method": "Keyboard::.ctor"
+      ]
     },
     {
+      "method": "UserSettings::<GetHasValidIdentityAsync>b__478_0",
+      "contextSha256": "666c0a56bcc0b950fd14b2ecd5854247d518826198f09dea246c3ce20a76269e",
       "context": [
         [
           "mov",
@@ -324,15 +335,7 @@
           "b",
           "<relative:44>"
         ]
-      ],
-      "contextSha256": "666c0a56bcc0b950fd14b2ecd5854247d518826198f09dea246c3ce20a76269e",
-      "method": "UserSettings::<GetHasValidIdentityAsync>b__478_0"
+      ]
     }
-  ],
-  "profileSha256": "154ceead7d33e77266dd4a4019408a8722f85f9bedcde02f394a29af322b6a05",
-  "schema": 1,
-  "stableEntries": {
-    "classes.dex": "fc4610f742d2e141a1b56f69991d10249c6372ee483b07eda0fc7e170a5d538b",
-    "resources.arsc": "a84be19b0a88e0eba78c7d1ff9f459a0ad8f4dabbcc6599e8bd2ce5164ca4d44"
-  }
+  ]
 }
