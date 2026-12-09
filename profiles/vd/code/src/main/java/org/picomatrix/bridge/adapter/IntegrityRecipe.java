@@ -61,6 +61,22 @@ public final class IntegrityRecipe {
         }
         return result;
     }
+    public static byte[] patchBytes(byte[] original,JSONObject rule) throws Exception {
+        Portable.require(Portable.sha(original).equals(rule.getString("sha256")),"AOT image hash changed");
+        byte[] result=original.clone();BitSet touched=new BitSet(original.length);JSONArray patches=rule.getJSONArray("patches");
+        Portable.require(patches.length()>0,"Expected at least one AOT byte patch");
+        for(int i=0;i<patches.length();i++) {
+            JSONObject patch=patches.getJSONObject(i);int at=patch.getInt("offset");
+            byte[] expected=Portable.unhex(patch.getString("expectedHex")),replacement=Portable.unhex(patch.getString("replacementHex"));
+            Portable.require(expected.length>0&&replacement.length==expected.length,"AOT byte patch length mismatch");
+            bounds(original,at,expected.length);
+            Portable.require(Arrays.equals(expected,Arrays.copyOfRange(original,at,at+expected.length)),"Expected AOT bytes changed");
+            Portable.require(touched.nextSetBit(at)<0||touched.nextSetBit(at)>=at+expected.length,"Overlapping AOT byte patches");
+            touched.set(at,at+expected.length);
+            System.arraycopy(replacement,0,result,at,replacement.length);
+        }
+        return result;
+    }
     public static byte[] aot(byte[] original,JSONObject rule,byte[] certificate) throws Exception {
         Portable.require(Portable.sha(original).equals(rule.getString("sha256")),"AOT hash changed");
         byte[] result=original.clone();Set<Integer> touched=new HashSet<>();JSONArray comparisons=rule.getJSONArray("comparisons");

@@ -57,7 +57,7 @@ def compile_recipe(apk, profile):
             name = store[names_at:names_at+length].decode(); names_at += length
             entries.append((name, n, struct.unpack_from('<7I', store, desc+n*28)))
         rules = {profile[k]['assembly']: (k, profile[k]) for k in ['managedSigner','managedLoaderIntegrity','managedSignerHashes']}
-        assemblies = []; certificate = None
+        assemblies = []; assembly_images = {}; certificate = None
         for name, n, (_, start, length, *_) in entries:
             if name not in rules: continue
             key, rule = rules[name]
@@ -65,6 +65,7 @@ def compile_recipe(apk, profile):
             source.checked(magic == 0x5a4c4158 and 0 < size < 16*1024*1024, 'Compression changed')
             image = lz4.block.decompress(store[start+12:start+length],uncompressed_size=size)
             source.checked(source.digest(image) == rule['assemblySha256'], 'Assembly changed')
+            assembly_images[name] = image
             if key == 'managedSigner':
                 def is_certificate(value):
                     try: return source.digest(bytes.fromhex(value)) == rule['originalCertificateSha256']
@@ -109,14 +110,33 @@ def compile_recipe(apk, profile):
             item={**rule}
             for key in ['low','high','compare']: item[key]=text['sh_offset']+int(rule[key],16)-text['sh_addr']
             comparisons.append(item)
+        apk_entries = set(original.namelist())
+        native_aot_entry = aot_rule['entry']
+        disabled_aot = []
+        for asm_name in sorted(assembly_images):
+            if asm_name == profile['managedSignerHashes']['assembly']:
+                continue
+            for candidate_entry in sorted(n for n in apk_entries if n.startswith('lib/') and n.endswith('/libaot-' + asm_name + '.so')):
+                if candidate_entry == native_aot_entry:
+                    continue
+                candidate_bytes = original.read(candidate_entry)
+                mvid = source.pe_mvid_guid(assembly_images[asm_name])
+                disable_patches = source.find_aot_disable_patches(candidate_bytes, mvid)
+                item = dict(entry=candidate_entry, assembly=asm_name, mvid=mvid,
+                            sha256=source.digest(candidate_bytes), patches=disable_patches)
+                source.patch_bytes(candidate_bytes, item)
+                disabled_aot.append(item)
         profile=dict(profile)
         profile['appId']='3cd8ad26e891e5c2ac8beeba35588f8f'
         profile['launchActivity']='md59102214312e19799944a61bf7bc2f23e.VrActivity'
         profile['label']='Virtual Desktop · Matrix Bridge'
         profile['account']={'agwKey':'N6HCMSN3Gy45UEZNBo72hxiEnk5BMvKM'}
-        return dict(schema=1,kind='checked-integrity-operands',profile=profile,
+        recipe = dict(schema=1,kind='checked-integrity-operands',profile=profile,
             store=dict(entry=profile['managedSigner']['entry'],sha256=source.digest(blob),payloadOffset=payload['sh_offset'],payloadSize=len(store),sectionTableOffset=elf['e_shoff'],payloadSectionIndex=next(i for i,s in enumerate(elf.iter_sections()) if s.name=='payload'),assemblies=assemblies),
             aot=dict(entry=aot_rule['entry'],sha256=source.digest(aot),comparisons=comparisons))
+        if disabled_aot:
+            recipe['disabledAot'] = disabled_aot
+        return recipe
 
 
 def main():

@@ -54,6 +54,89 @@ def pack_int(value):
     checked(value < 0x20000000, 'oversized metadata string')
     return (value | 0xc0000000).to_bytes(4, 'big')
 
+ZERO_GUID = '00000000-0000-0000-0000-000000000000'
+
+def pe_mvid_guid(image):
+    pe = dnfile.dnPE(data=image)
+    checked(pe.net is not None and pe.net.mdtables is not None and
+            pe.net.mdtables.Module is not None and len(pe.net.mdtables.Module.rows) == 1,
+            'Managed assembly missing Module MVID')
+    mvid = pe.net.mdtables.Module.rows[0].Mvid
+    checked(mvid is not None, 'Managed assembly MVID is empty')
+    return str(mvid).upper()
+
+def find_aot_disable_patches(image, mvid_guid):
+    """Locate Mono AOT version and MVID fields so stale AOT execution falls back to IL."""
+    elf = ELFFile(io.BytesIO(image))
+    checked(elf.elfclass == 64 and elf.little_endian and elf['e_machine'] == 'EM_AARCH64',
+            'unsupported AOT architecture')
+    dynsym = elf.get_section_by_name('.dynsym')
+    checked(dynsym is not None, 'AOT dynamic symbol table missing')
+    symbols = [s for s in dynsym.iter_symbols() if s.name == 'mono_aot_file_info']
+    checked(len(symbols) == 1, 'mono_aot_file_info symbol missing or ambiguous')
+    info_addr = symbols[0]['st_value']
+    info_sections = [s for s in elf.iter_sections()
+                     if s['sh_type'] != 'SHT_NOBITS' and s['sh_addr'] <= info_addr and
+                     info_addr + 4 <= s['sh_addr'] + s['sh_size']]
+    checked(len(info_sections) == 1, 'mono_aot_file_info outside file-backed section')
+    info_sec = info_sections[0]
+    version_offset = info_sec['sh_offset'] + info_addr - info_sec['sh_addr']
+    version, = struct.unpack_from('<I', image, version_offset)
+    checked(0 < version < 1000, 'unexpected Mono AOT file version')
+    patches = [dict(
+        offset=version_offset,
+        expectedHex=image[version_offset:version_offset + 4].hex(),
+        replacementHex='00000000',
+    )]
+    touched = set(range(version_offset, version_offset + 4))
+    zero_bytes = ZERO_GUID.encode('ascii')
+    mvid_matches = 0
+    for needle_str in dict.fromkeys((mvid_guid.upper(), mvid_guid.lower())):
+        needle = needle_str.encode('ascii')
+        checked(len(needle) == len(zero_bytes), 'unexpected MVID length')
+        for section in elf.iter_sections():
+            if section['sh_type'] == 'SHT_NOBITS' or section.name in ('.text', '.shstrtab', '.strtab', '.dynstr') or section['sh_size'] == 0:
+                continue
+            base = section['sh_offset']
+            data = image[base:base + section['sh_size']]
+            pos = 0
+            while True:
+                idx = data.find(needle, pos)
+                if idx < 0:
+                    break
+                at = base + idx
+                span = range(at, at + len(needle))
+                checked(not any(b in touched for b in span), 'overlapping AOT disable patches')
+                touched.update(span)
+                patches.append(dict(
+                    offset=at,
+                    expectedHex=needle.hex(),
+                    replacementHex=zero_bytes.hex(),
+                ))
+                mvid_matches += 1
+                pos = idx + len(needle)
+    checked(mvid_matches >= 1, 'AOT assembly MVID literal missing')
+    return patches
+
+def patch_bytes(image, rule):
+    checked(digest(image) == rule['sha256'], 'AOT image differs from pinned profile')
+    patches = rule.get('patches', [])
+    checked(len(patches) > 0, 'AOT byte patch list is empty')
+    result = bytearray(image)
+    touched = set()
+    for patch in patches:
+        at = patch['offset']
+        expected = bytes.fromhex(patch['expectedHex'])
+        replacement = bytes.fromhex(patch['replacementHex'])
+        checked(0 <= at and at + len(expected) <= len(image), 'AOT patch out of bounds')
+        checked(len(expected) > 0 and len(expected) == len(replacement), 'AOT patch length mismatch')
+        checked(image[at:at + len(expected)] == expected, 'AOT expected bytes changed')
+        span = range(at, at + len(expected))
+        checked(not any(b in touched for b in span), 'Overlapping AOT byte patches')
+        touched.update(span)
+        result[at:at + len(replacement)] = replacement
+    return bytes(result)
+
 def full_type_name(typedef):
     namespace = str(typedef.TypeNamespace)
     name = str(typedef.TypeName)

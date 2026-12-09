@@ -142,6 +142,44 @@ class AnalysisLocators(unittest.TestCase):
         table = struct.pack('<III', branch(0x8000, 0x8100), branch(0x8004, 0x7f00), 0xd503201f)
         self.assertEqual(decode_call_table(table, 0x8000, 0x7e00, 0x8200), [0x8100, 0x7f00, None])
 
+    def test_aot_disable_patches_invalidate_version_and_mvid(self):
+        ref = self.module.reference
+        mvid = 'FE49F0C4-18EC-46DE-8CF8-6D98EED78C44'
+        # Minimal valid ELF64 LE AArch64 with .shstrtab, .strtab, .dynsym, and .rodata
+        shstrtab = b'\0.shstrtab\0.strtab\0.dynsym\0.rodata\0'
+        strtab = b'\0mono_aot_file_info\0'
+        rodata_offset = 0x200
+        rodata = struct.pack('<II', 187, 0) + b'\0' * 8 + f'VirtualDesktop.Android.{mvid}\0'.encode('ascii')
+        rodata = rodata.ljust(64, b'\0')
+        # Elf64_Sym: st_name, st_info, st_other, st_shndx, st_value, st_size
+        sym_null = b'\0' * 24
+        sym_info = struct.pack('<IBBHQQ', 1, 0x11, 0, 4, 0x1000, 32)
+        dynsym = sym_null + sym_info
+        shstr_off = 0x100
+        strtab_off = shstr_off + len(shstrtab)
+        dynsym_off = (strtab_off + len(strtab) + 7) & ~7
+        shoff = rodata_offset + len(rodata)
+        buf = bytearray(shoff + 5 * 64)
+        # ELF64 header
+        buf[0:16] = b'\x7fELF\x02\x01\x01' + b'\0' * 9
+        struct.pack_into('<HHIQQQIHHHHHH', buf, 16, 3, 183, 1, 0, 0, shoff, 0, 64, 0, 0, 64, 5, 1)
+        buf[shstr_off:shstr_off + len(shstrtab)] = shstrtab
+        buf[strtab_off:strtab_off + len(strtab)] = strtab
+        buf[dynsym_off:dynsym_off + len(dynsym)] = dynsym
+        buf[rodata_offset:rodata_offset + len(rodata)] = rodata
+        def shdr(idx, name_off, sh_type, flags, addr, off, size, link=0, entsize=0):
+            struct.pack_into('<IIQQQQIIQQ', buf, shoff + idx * 64, name_off, sh_type, flags, addr, off, size, link, 0, 8, entsize)
+        shdr(1, shstrtab.index(b'.shstrtab'), 3, 0, 0, shstr_off, len(shstrtab))
+        shdr(2, shstrtab.index(b'.strtab'), 3, 0, 0, strtab_off, len(strtab))
+        shdr(3, shstrtab.index(b'.dynsym'), 11, 2, 0, dynsym_off, len(dynsym), link=2, entsize=24)
+        shdr(4, shstrtab.index(b'.rodata'), 1, 2, 0x1000, rodata_offset, len(rodata))
+        image = bytes(buf)
+        patches = ref.find_aot_disable_patches(image, mvid)
+        self.assertEqual(len(patches), 2)
+        patched = ref.patch_bytes(image, {'sha256': ref.digest(image), 'patches': patches})
+        self.assertEqual(struct.unpack_from('<I', patched, rodata_offset)[0], 0)
+        self.assertNotIn(mvid.encode('ascii'), patched)
+        self.assertIn(f'VirtualDesktop.Android.{ref.ZERO_GUID}'.encode('ascii'), patched)
 
 
 @unittest.skipUnless(DEPS and os.environ.get('VD_REPLAY_APK'), 'requires a retained VD APK')

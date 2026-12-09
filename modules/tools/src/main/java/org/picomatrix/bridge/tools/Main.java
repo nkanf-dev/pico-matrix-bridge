@@ -31,6 +31,19 @@ public final class Main {
                 try (InputStream in = zip.getInputStream(zip.getEntry(aotRule.getString("entry")))) {
                     Files.write(out.resolve("mobile-aot.so"), IntegrityRecipe.aot(ApkInspector.bounded(in, 16 * 1024 * 1024), aotRule, cert));
                 }
+                JSONArray disabledAot = recipe.optJSONArray("disabledAot");
+                if (disabledAot != null && disabledAot.length() > 0) {
+                    Path disabledDir = out.resolve("disabled-aot");
+                    Files.createDirectories(disabledDir);
+                    for (int i = 0; i < disabledAot.length(); i++) {
+                        JSONObject item = disabledAot.getJSONObject(i);
+                        String entry = item.getString("entry");
+                        String name = Path.of(entry).getFileName().toString();
+                        try (InputStream in = zip.getInputStream(zip.getEntry(entry))) {
+                            Files.write(disabledDir.resolve(name), IntegrityRecipe.patchBytes(ApkInspector.bounded(in, 16 * 1024 * 1024), item));
+                        }
+                    }
+                }
             }
             System.out.println(new JSONObject().put("output", out.toString()));
             return;

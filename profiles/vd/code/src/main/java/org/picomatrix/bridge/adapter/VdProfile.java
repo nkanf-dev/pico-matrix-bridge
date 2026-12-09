@@ -34,6 +34,14 @@ public final class VdProfile implements ApplicationProfile {
             byte[] store=IntegrityRecipe.store(AdapterEngine.entry(apk,storeEntry,32*1024*1024),storeRule,certificate,routed,target);
             byte[] aot=IntegrityRecipe.aot(AdapterEngine.entry(apk,aotEntry,16*1024*1024),aotRule,certificate);
             Map<String,byte[]> replacements=new LinkedHashMap<>();replacements.put(storeEntry,store);replacements.put(aotEntry,aot);
+            JSONArray disabledAot=recipe.optJSONArray("disabledAot");
+            if(disabledAot!=null) {
+                for(int i=0;i<disabledAot.length();i++) {
+                    JSONObject item=disabledAot.getJSONObject(i);String entry=item.getString("entry");
+                    Portable.require(!entry.equals(loaderEntry)&&!entry.equals(storeEntry)&&!entry.equals(aotEntry)&&!replacements.containsKey(entry),"Duplicate VD target");
+                    replacements.put(entry,IntegrityRecipe.patchBytes(AdapterEngine.entry(apk,entry,16*1024*1024),item));
+                }
+            }
             return Collections.unmodifiableMap(replacements);
         }
     }

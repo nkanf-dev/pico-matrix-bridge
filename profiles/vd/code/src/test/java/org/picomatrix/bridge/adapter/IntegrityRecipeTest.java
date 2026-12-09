@@ -76,6 +76,20 @@ public class IntegrityRecipeTest {
         byte[] wideResult=IntegrityRecipe.assembly(wide,wideRule,new byte[]{1},new byte[0],"org.picomatrix.bridge.vd");
         assertEquals(24,ByteBuffer.wrap(wideResult).order(ByteOrder.LITTLE_ENDIAN).getInt(1));
     }
+    @Test public void patchBytesDisablesAotAndRejectsTamperedOrOverlappingRanges() throws Exception {
+        byte[] image={0x7f,'E','L','F',(byte)0xbb,0,0,0,'A','B','C','D'};
+        JSONArray patches=new JSONArray()
+            .put(new JSONObject().put("offset",4).put("expectedHex","bb000000").put("replacementHex","00000000"))
+            .put(new JSONObject().put("offset",8).put("expectedHex","41424344").put("replacementHex","30303030"));
+        JSONObject rule=new JSONObject().put("sha256",Portable.sha(image)).put("patches",patches);
+        byte[] patched=IntegrityRecipe.patchBytes(image,rule);
+        assertArrayEquals(new byte[]{0x7f,'E','L','F',0,0,0,0,'0','0','0','0'},patched);
+        patches.put(new JSONObject().put("offset",10).put("expectedHex","4344").put("replacementHex","3131"));
+        assertThrows(IllegalArgumentException.class,()->IntegrityRecipe.patchBytes(image,rule));
+        patches.remove(2);
+        patches.getJSONObject(0).put("expectedHex","bc000000");
+        assertThrows(IllegalArgumentException.class,()->IntegrityRecipe.patchBytes(image,rule));
+    }
     @Test public void javaAndX509HashAlgorithmsRemainDistinct() throws Exception {
         byte[] cert="certificate".getBytes(StandardCharsets.UTF_8);
         assertEquals(Arrays.hashCode(cert),IntegrityRecipe.signerHash(cert,"java"));

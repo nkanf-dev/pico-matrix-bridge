@@ -44,6 +44,11 @@ class PortableProfileRegression(unittest.TestCase):
         expected_aot,_=self.source.patch_aot_signer_hashes(aot,self.certificate,p['aotSignerHashes'])
         self.assertEqual(expected_loader,(self.work/'java/loader.so').read_bytes())
         self.assertEqual(expected_aot,(self.work/'java/mobile-aot.so').read_bytes())
+        with zipfile.ZipFile(self.apk) as apk:
+            for item in self.recipe.get('disabledAot',[]):
+                expected_disabled=self.source.patch_bytes(apk.read(item['entry']),item)
+                actual_disabled=(self.work/'java/disabled-aot'/Path(item['entry']).name).read_bytes()
+                self.assertEqual(expected_disabled,actual_disabled)
 
     def test_shipped_recipe_matches_current_sample_compilation(self):
         candidate=os.environ.get('MATRIX_VD_CANDIDATE_RECIPE')
@@ -55,6 +60,7 @@ class PortableProfileRegression(unittest.TestCase):
                 self.skipTest('historical sample; shipped recipe targets the current build')
         for key in ('store','aot'):
             self.assertEqual(self.recipe[key],expected[key])
+        self.assertEqual(self.recipe.get('disabledAot',[]),expected.get('disabledAot',[]))
         for key,value in self.recipe['profile'].items():
             with self.subTest(field=key):self.assertEqual(value,expected['profile'][key])
 

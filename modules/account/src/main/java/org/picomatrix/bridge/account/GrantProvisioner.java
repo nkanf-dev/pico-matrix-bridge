@@ -20,14 +20,19 @@ public final class GrantProvisioner {
         verifyReceiver(context,packageName,expected);
         SessionStore store=SessionStore.get(context);long epoch=store.generation();
         JSONObject grant=new MatrixAccount(context).grantFor(appId,packageName);
-        if(launchTarget) {
+        Uri uri=Uri.parse("content://"+packageName+".matrix.provision");
+        ContentProviderClient acquired=context.getContentResolver().acquireUnstableContentProviderClient(uri);
+        if(acquired==null && launchTarget) {
             Intent launch=context.getPackageManager().getLaunchIntentForPackage(packageName);
             if(launch==null) throw new IllegalStateException("Adapted application has no launch activity");
             synchronized(store) {store.check(epoch);context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
+            for(int attempt=0;attempt<10 && acquired==null;attempt++) {
+                Thread.sleep(100);
+                acquired=context.getContentResolver().acquireUnstableContentProviderClient(uri);
+            }
         }
-        Uri uri=Uri.parse("content://"+packageName+".matrix.provision");
-        try(ContentProviderClient provider=context.getContentResolver().acquireUnstableContentProviderClient(uri)) {
-            if(provider==null) throw new IllegalStateException("Application not ready for account handoff");
+        if(acquired==null) throw new IllegalStateException("Application not ready for account handoff");
+        try(ContentProviderClient provider=acquired) {
             Bundle challenge=provider.call("begin",null,null);
             if(challenge==null || challenge.getString("challenge")==null) throw new IllegalStateException("No handoff challenge");
             Bundle args=new Bundle();args.putString("challenge",challenge.getString("challenge"));args.putString("grant",grant.toString());

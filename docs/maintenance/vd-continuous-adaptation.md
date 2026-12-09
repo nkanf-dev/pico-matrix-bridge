@@ -21,7 +21,7 @@ flowchart TD
   K --> L[Signing environment verifies, signs and publishes]
 ```
 
-The deterministic path updates input hashes, version metadata, the actual APK signer, signer-derived constants, loader digest/size, `AndroidNativeWindow::set_Surface` package-length checks, and checked operand locations. Unregistered package-name length checks in managed assemblies fall through to the autonomous agent instead of publishing a broken recipe.
+The deterministic path updates input hashes, version metadata, the actual APK signer, signer-derived constants, loader digest/size, `AndroidNativeWindow::set_Surface` package-length checks, `disabledAot` bindings for IL-only patched assemblies (so Mono never shadows patched IL with stale AOT code), and checked operand locations. Unregistered package-name length checks in managed assemblies fall through to the autonomous agent instead of publishing a broken recipe.
 
 ## Autonomous Agent
 
