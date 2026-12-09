@@ -9,7 +9,7 @@ import sys
 from contracts import profile, compare, canonical, generate_java
 
 ROOT=Path(__file__).resolve().parents[1]
-TOOL=ROOT/'tools/build/install/tools/bin/tools'
+TOOL=ROOT/'modules/tools/build/install/tools/bin/tools'
 
 def inspect(source,output):
     source=source.resolve(strict=True); output=output.absolute()
@@ -27,9 +27,9 @@ def main():
     sub.add_parser('check-generated')
     a=p.parse_args()
     if a.command=='check-generated':
-        baseline=json.loads((ROOT/'protocol/baselines/matrix-global-6.3.4.json').read_text())
+        baseline=json.loads((ROOT/'modules/protocol/baselines/matrix-global-6.3.4.json').read_text())
         expected=generate_java(baseline)
-        actual=(ROOT/'protocol/src/main/java/org/picomatrix/bridge/protocol/MatrixContract.java').read_text()
+        actual=(ROOT/'modules/protocol/src/main/java/org/picomatrix/bridge/protocol/MatrixContract.java').read_text()
         if expected!=actual: raise ValueError('generated constants differ from extracted baseline')
         print('Generated runtime constants match the extracted baseline.');return
     if a.command=='inspect': inspect(a.apk,a.output);return

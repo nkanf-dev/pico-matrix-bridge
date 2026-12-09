@@ -143,16 +143,14 @@ class AnalysisLocators(unittest.TestCase):
         self.assertEqual(decode_call_table(table, 0x8000, 0x7e00, 0x8200), [0x8100, 0x7f00, None])
 
 
-@unittest.skipUnless(DEPS and os.environ.get('VD_REPLAY_OLD_APK') and os.environ.get('VD_REPLAY_NEW_APK'), 'requires two retained VD inputs')
-class HistoricalReplay(unittest.TestCase):
-    def test_10703_to_10709_matches_reviewed_recipe(self):
-        from analysis import baseline, derive
+
+@unittest.skipUnless(DEPS and os.environ.get('VD_REPLAY_APK'), 'requires a retained VD APK')
+class CurrentBuildCompilation(unittest.TestCase):
+    def test_current_recipe_recompiles_from_apk(self):
         from compile import compile_recipe
-        old = json.loads((ROOT / 'profiles/vd/client-1.34.22.0-research.json').read_text())
-        proof = baseline(Path(os.environ['VD_REPLAY_OLD_APK']), old)
-        source, recipe = derive(Path(os.environ['VD_REPLAY_NEW_APK']), old, proof, 10709, '1.34.22.0')
-        self.assertEqual(source, json.loads((ROOT / 'profiles/vd/client-1.34.22.0-10709-research.json').read_text()))
-        self.assertEqual(recipe, compile_recipe(Path(os.environ['VD_REPLAY_NEW_APK']), source))
+        shipped = json.loads((ROOT / 'profiles/vd/recipe.json').read_text())
+        recompiled = compile_recipe(Path(os.environ['VD_REPLAY_APK']), shipped['profile'])
+        self.assertEqual(recompiled, shipped)
 
 
 if __name__ == '__main__':

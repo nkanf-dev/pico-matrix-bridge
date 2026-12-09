@@ -1,9 +1,12 @@
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
 dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
 rootProject.name = 'pico-matrix-bridge'
-include ':tools', ':runtime', ':protocol', ':installer-core'
-include ':embedded-bootstrap'
-include ':adapter-core', ':account-android', ':installer-android'
+
+for (name in ['account', 'adapter', 'bootstrap', 'installer', 'protocol', 'runtime', 'tools']) {
+    include ":$name"
+    project(":$name").projectDir = file("modules/$name")
+}
+
 file('profiles').listFiles().findAll { new File(it, 'manifest.json').isFile() }.sort { it.name }.each { dir ->
     include ":profile-${dir.name}", ":profile-${dir.name}-code"
     project(":profile-${dir.name}").projectDir = file("profiles/${dir.name}/apk")

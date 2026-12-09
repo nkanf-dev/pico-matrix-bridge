@@ -1,1 +1,1 @@
-{"schema":1,"profileKey":"vd","packageMatcher":"VirtualDesktop.Android","priority":100}
+{"schema":1,"profileKey":"vd","packageMatcher":"VirtualDesktop.Android","priority":100,"entryClass":"org.picomatrix.bridge.adapter.VdProfile"}

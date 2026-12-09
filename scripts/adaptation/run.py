@@ -156,8 +156,11 @@ def main():
     args.output.mkdir(parents=True)
     recipe_path = ROOT / 'profiles/vd/recipe.json'
     current = json.loads(recipe_path.read_text())
-    default_source = ROOT / 'profiles/vd' / f"client-{current['profile']['appVersion']}-{current['profile']['versionCode']}-research.json"
-    profile = json.loads((args.source or default_source).read_text())
+    if args.source:
+        raw_source = json.loads(args.source.read_text())
+        profile = raw_source['profile'] if 'profile' in raw_source else raw_source
+    else:
+        profile = current['profile']
     proof = json.loads((args.baseline or ROOT / 'profiles/vd/adaptation-baseline.json').read_text())
     report = {'schema': 1, 'state': 'observing', 'agentUsed': False}
     downloaded = None
@@ -205,18 +208,15 @@ def main():
             report['agent'] = run_agent(apk, version, name, agent_reason, args.work / 'agent')
             # Reload whatever the agent updated and run full independent verification.
             recipe = json.loads(recipe_path.read_text())
-            source_file = ROOT / 'profiles/vd' / f"client-{name}-{version}-research.json"
-            checked(source_file.is_file(), 'Agent did not produce source profile: ' + source_file.name)
-            proposed = json.loads(source_file.read_text())
+            proposed = recipe['profile']
             checked(proposed['versionCode'] == version and proposed['appVersion'] == name,
-                    'Agent source profile version mismatch')
+                    'Agent recipe profile version mismatch')
             print('Running full repository verification after agent changes', flush=True)
             subprocess.run(['./scripts/verify.sh'], cwd=ROOT, check=True)
         else:
             next_baseline = baseline(apk, proposed)
             modified_repo = True
-            source_file = ROOT / 'profiles/vd' / f"client-{proposed['appVersion']}-{proposed['versionCode']}-research.json"
-            for path, value in ((source_file, proposed), (recipe_path, recipe),
+            for path, value in ((recipe_path, recipe),
                                 (ROOT / 'profiles/vd/adaptation-baseline.json', next_baseline)):
                 path.write_text(json.dumps(value, indent=2) + '\n')
 

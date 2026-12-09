@@ -29,7 +29,7 @@ The runtime is OMP `18.1.17` with `gpt-kanglives/gpt-6-luna`. When deterministic
 
 Agent edits are gated by automated verification instead of manual approval:
 
-- Full `./scripts/verify.sh` build, unit tests, Android lint, and API checks.
+- Full `./scripts/verify.sh` build, unit tests, Android lint, and API checks (all modules live under `modules/`).
 - Real-APK Python and JVM differential verification (`test_vd_integrity.py` and `test_portable_profile.py`).
 - Patch boundary checks blocking modifications to `.github/workflows/`, `profiles/signing/`, or binary artifacts.
 

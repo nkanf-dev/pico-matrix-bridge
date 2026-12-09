@@ -1,11 +1,11 @@
 # Contributing profiles
 
-Each profile lives in `profiles/<key>/`, with `manifest.json`, its recipe, `code/`, `apk/`, and `scripts/build.py`. A profile owns its application-specific matching and adaptation code; the bridge provides shared detection, APK preparation, installation, and recovery.
+Each profile lives in `profiles/<key>/` with `manifest.json`, `recipe.json`, `code/`, and `apk/`. A profile owns its application-specific matching and patching logic; shared APK inspection, runtime embedding, signing, and installation stay in `modules/`.
 
-1. Open an issue with the app package name, version, headset model, and the behavior to support. Do not upload proprietary APKs, account credentials, or signing keys.
-2. Add a manifest with a unique key, package matcher, and priority. Use the `generic` profile for shared PICO account integration; add a specific profile when an app needs its own changes. The build script must accept `--variant release --output <new-directory>` and write `matrix-profile-<key>.apk` there.
-3. Keep the application recipe and code inside the profile. Include a reproducible test or fixture that checks the matching rule and the changed behavior. Run `./scripts/verify.sh` before submitting a pull request.
-4. For local integration, sign profiles with a key you control and pass its public certificate to `profiles/<key>/scripts/build.py` with `--development-profile-certificate`. Pass the same certificate to `build_lab.py`. Never commit a private key or a built APK.
-5. Submit a pull request describing the app versions you checked and what the profile changes. Use Conventional Commits for commits.
+1. Open an issue with the app package name, version, headset model, and observed behavior. Never upload proprietary APKs, credentials, or signing keys.
+2. Add `manifest.json` with a unique `profileKey`, `packageMatcher`, `priority`, and `entryClass`. Use the `generic` profile for standard native Matrix apps; add a specific profile when additional patching is needed.
+3. Keep application recipes and patching code inside `profiles/<key>/` and add unit tests covering your changes. Run `./scripts/verify.sh` before opening a PR.
+4. For local integration builds, sign profiles with a key you control and pass its public certificate to `scripts/build_profile.py --key <key> --variant release --development-profile-certificate <cert.pem> --output <dir>`, then pass the same certificate to `scripts/build_lab.py`.
+5. Use Conventional Commits for commit messages.
 
-Maintainers review the source and run the `Publish signed profile` GitHub Actions workflow on `main`. The workflow uses the `profile-publishing` environment, whose secrets contain the dedicated profile publisher key. It verifies the source, signs the selected profile, publishes a timestamped GitHub Release, and checks the uploaded APK digest. Contributors do not need the publisher key. Lab trusts the public publisher certificate in `profiles/signing/profile-publisher.pem` and can update profiles without replacing the Lab APK.
+Maintainers review changes and run the `Publish signed profile` workflow on `main`, which signs the profile using the dedicated `profile-publishing` environment key and publishes a timestamped GitHub Release (`<key>-profile-YYYYMMDDTHHMMSSZ`).

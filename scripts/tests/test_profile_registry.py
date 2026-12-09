@@ -15,10 +15,10 @@ class ProfileRegistryTest(unittest.TestCase):
             for key,matcher,priority in [('generic','*',0),('vd','VirtualDesktop.Android',100)]:
                 (root/key).mkdir()
                 (root/key/'manifest.json').write_text(json.dumps({'schema':1,'profileKey':key,
-                    'packageMatcher':matcher,'priority':priority}))
+                    'packageMatcher':matcher,'priority':priority,'entryClass':'org.example.Profile'}))
             self.assertEqual({'generic','vd'},set(validate(root)))
             (root/'other').mkdir()
             (root/'other/manifest.json').write_text(json.dumps({'schema':1,'profileKey':'other',
-                'packageMatcher':'VirtualDesktop.Android','priority':100}))
+                'packageMatcher':'VirtualDesktop.Android','priority':100,'entryClass':'org.example.Other'}))
             with self.assertRaisesRegex(ValueError,'Ambiguous profile match rule'):
                 validate(root)

@@ -3,23 +3,18 @@
 # requires-python = ">=3.12"
 # dependencies = ["dnfile==0.18.0", "dncil==1.0.2", "lz4==4.4.5", "pyelftools==0.33"]
 # ///
-"""Reproduce the VD research adaptation from a pinned original and local signing key.
+"""Reference Python implementation of VD managed-store, loader, and AOT operand patching.
 
 Updates existing signer and loader comparisons to the copy's actual artifacts.
 Preserves comparisons and control flow; changes only integrity constants, never
 account/entitlement results. Retains the original AOT execution and synchronizes
 the same actual-signer constants in both IL and the pinned native comparisons.
 """
-import argparse
 import base64
 import hashlib
 import io
-import json
-import os
 from pathlib import Path
 import struct
-import subprocess
-import zipfile
 
 import dnfile
 from dncil.cil.body import CilMethodBody
@@ -462,88 +457,3 @@ def patch_store(blob, certificate, rule, loader_rule, original_loader, routed_lo
                               onlyIntegrityConstantsChanged=True, metadataIdentityUnchanged=True,
                               otherAssembliesUnchanged=True, unchangedAssemblyCount=count-len(matches),
                               storeGrowthBytes=len(result)-len(blob))
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('input', type=Path)
-    parser.add_argument('--profile', type=Path, default=None)
-    parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--build-tools', required=True, type=Path)
-    parser.add_argument('--research-debug-key', action='store_true', required=True)
-    parser.add_argument('--prepare-only', action='store_true')
-    parser.add_argument('--matrix', type=Path, required=True)
-    parser.add_argument('--provisioner-package', default='org.picomatrix.bridge')
-    args = parser.parse_args()
-    if args.profile is None:
-        current=json.loads((ROOT/'profiles/vd/recipe.json').read_text())['profile']
-        args.profile=ROOT/'profiles/vd'/f"client-{current['appVersion']}-{current['versionCode']}-research.json"
-    source, output = args.input.resolve(strict=True), args.output.resolve()
-    checked(source != output and not output.exists(), 'output must be a new file')
-    profile = json.loads(args.profile.read_text())
-    checked(profile['recipe'] == 'vd-embedded-v5', 'unsupported VD recipe')
-    checked(file_digest(source) == profile['inputSha256'], 'input differs from VD profile')
-    work = output.parent / (output.stem + '.work')
-    checked(not work.exists(), 'work directory already exists; preserve or review the previous attempt')
-    work.mkdir(parents=True)
-    cert_path = work / 'signer.der'
-    key = Path.home() / '.android/debug.keystore'
-    subprocess.run(['keytool', '-exportcert', '-keystore', str(key), '-alias', 'androiddebugkey',
-                    '-storepass', 'android', '-file', str(cert_path)], check=True)
-    certificate = cert_path.read_bytes()
-    with zipfile.ZipFile(source) as apk:
-        blob = apk.read(profile['managedSigner']['entry'])
-        original_loader = apk.read(profile['managedLoaderIntegrity']['library'])
-        aot, aot_evidence = patch_aot_signer_hashes(apk.read(profile['aotSignerHashes']['entry']),
-                                                  certificate, profile['aotSignerHashes'])
-    routed_loader = route_loader(original_loader, profile['libraries'][profile['managedLoaderIntegrity']['library']], profile['outputPackage'])
-    patched, evidence = patch_store(blob, certificate, profile['managedSigner'], profile['managedLoaderIntegrity'], original_loader, routed_loader, profile['managedSignerHashes'], profile['outputPackage'])
-    patched_path = work / 'managed-store.so'
-    patched_path.write_bytes(patched)
-    evidence.update(inputSha256=profile['inputSha256'], path=str(patched_path), sha256=digest(patched))
-    aot_path = work / 'mobile-aot.so'
-    aot_path.write_bytes(aot)
-    aot_evidence['path'] = str(aot_path)
-    evidence['aotSignerHashes'] = aot_evidence
-    from embedded_payload import prepare
-    evidence['embedded']=prepare(source,args.matrix.resolve(strict=True),work,profile,certificate,args.provisioner_package)
-    preparation = work / 'managed-preparation.json'
-    preparation.write_text(json.dumps(evidence, indent=2) + '\n')
-    if args.prepare_only:
-        print(json.dumps(evidence, indent=2))
-        return
-    tool = ROOT / 'tools/build/install/tools/bin/tools'
-    checked(tool.exists(), 'run ./gradlew :tools:installDist first')
-    unsigned = work / 'unsigned.apk'
-    subprocess.run([str(tool), 'adapt-vd-research', str(source), str(unsigned),
-                    str(args.profile.resolve()), str(preparation)], check=True,
-                   env={**os.environ, 'JAVA_OPTS': '-Xmx1g'})
-    subprocess.run([str(args.build_tools / 'zipalign'), '-P', '16', '-f', '4', str(unsigned), str(output)], check=True)
-    unsigned.unlink()
-    subprocess.run([str(args.build_tools / 'apksigner'), 'sign', '--ks', str(key), '--ks-key-alias', 'androiddebugkey',
-                    '--ks-pass', 'pass:android', '--key-pass', 'pass:android', str(output)], check=True)
-    verified = subprocess.check_output([str(args.build_tools / 'apksigner'), 'verify', '--print-certs', str(output)], text=True)
-    checked(f'Signer #1 certificate SHA-256 digest: {digest(certificate)}' in verified, 'APK signer differs from prepared comparison')
-    with zipfile.ZipFile(source) as original, zipfile.ZipFile(output) as adapted:
-        before = {x.filename: (x.CRC, x.file_size) for x in original.infolist()}
-        after = {x.filename: (x.CRC, x.file_size) for x in adapted.infolist()}
-        changed = sorted(k for k in before.keys() & after.keys() if before[k] != after[k])
-        expected = {'AndroidManifest.xml', profile['managedSigner']['entry'], profile['aotSignerHashes']['entry'], *profile['libraries'].keys()}
-        checked({x for x in changed if not x.startswith('META-INF/')} == expected, 'unexpected APK changes')
-        removed = sorted(before.keys() - after.keys())
-        checked(not {x for x in removed if not x.startswith('META-INF/')}, 'unexpected APK removals')
-        added={x for x in after.keys() - before.keys() if not x.startswith('META-INF/')}
-        checked(added==set(evidence['embedded']['additions']), 'unexpected APK additions')
-        for name,item in evidence['embedded']['additions'].items():
-            checked(digest(adapted.read(name))==item['sha256'], 'embedded entry differs: '+name)
-        checked(len(adapted.namelist()) == len(set(adapted.namelist())), 'duplicate APK entries')
-        checked(digest(adapted.read(profile['managedSigner']['entry'])) == digest(patched), 'packaged managed store differs')
-        checked(adapted.read(profile['managedLoaderIntegrity']['library']) == routed_loader, 'packaged loader differs from managed hash')
-        checked(adapted.read(profile['aotSignerHashes']['entry']) == aot, 'packaged AOT differs from prepared comparisons')
-    result = dict(profile=profile['id'], inputSha256=profile['inputSha256'], output=str(output),
-                  outputSha256=file_digest(output), signerSha256=digest(certificate), bytes=output.stat().st_size,
-                  changedEntries=changed, removedEntries=removed, addedEntries=sorted(added), managed=evidence, installed=False, functionalValidation=False)
-    output.with_suffix('.apk.json').write_text(json.dumps(result, indent=2) + '\n')
-    print(json.dumps({k:v for k,v in result.items() if k != 'managed'}, indent=2))
-
-if __name__ == '__main__':
-    main()

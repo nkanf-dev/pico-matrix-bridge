@@ -1,1 +1,1 @@
-{"schema":1,"profileKey":"generic","packageMatcher":"*","priority":0}
+{"schema":1,"profileKey":"generic","packageMatcher":"*","priority":0,"entryClass":"org.picomatrix.bridge.adapter.GenericMatrixProfile"}

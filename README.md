@@ -9,46 +9,43 @@
 
 Use your PICO international account in supported apps on a China-region headset, without changing the headset region or requiring root.
 
-Matrix Bridge works with apps that use the PICO Platform SDK. It prepares an installable copy with the compatibility runtime included, then lets the app run with your own account.
-
-Adapted copies are re-signed. Where an app checks its own signature, the check is adjusted for the new signing key and no longer verifies the original publisher's signature.
+Matrix Bridge prepares an installable copy of apps using the PICO Platform SDK, embeds the compatibility runtime, and hands over your signed-in account. Adapted copies are re-signed; publisher signature checks are updated to match the new signing key.
 
 ## With PICO Store Lab
 
-The Android integration brings preparation and account setup into the normal download and install flow:
-
 1. Sign in to PICO Store Lab with your PICO international account.
-2. Choose an app and download it.
-3. Choose the adapted copy when offered, then confirm installation. Apps with a matching profile are ready to adapt from their detail page.
-4. Open the app. Your signed-in account is carried across; you can also sign in inside the app.
+2. Choose and download an app (for paid apps, use an account that owns it).
+3. Select the adapted copy when offered and confirm installation.
+4. Open the app to continue with your signed-in account, or sign in directly inside the app.
 
-The [development guide](docs/development.md) explains how to build Lab with the integration. For paid apps, use an account that owns the app.
+See the [development guide](docs/development.md) to build Lab with the integration.
 
-## Application support
+## Repository layout
 
-Apps go through automatic detection. Apps without Matrix dependencies install as usual; recognized Matrix integrations can use the generic profile. You can also choose the original app. More specific profiles handle cases that need additional changes and can be updated independently of Lab. If an app needs support, include its name, version, headset model and the behavior you encountered in an issue.
+```text
+modules/    Core Android/JVM libraries, embedded runtime, and CLI tools
+profiles/   Per-application adaptation rules, code, and APK wrappers
+scripts/    Build, verification, release, and VD CI adaptation scripts
+docs/       Development, integration, and maintenance documentation
+```
 
-## Build and integrate
+| Module | Purpose |
+|---|---|
+| `modules/adapter` | Inspect APKs, embed the compatibility runtime, and rewrite packages |
+| `modules/account` | Passport sign-in, session storage, and target grant handoff |
+| `modules/installer` | Sign prepared APKs, run `PackageInstaller`, and load signed profiles |
+| `modules/bootstrap` & `modules/runtime` | Run the compatibility layer inside the adapted app |
+| `modules/protocol` & `modules/tools` | Matrix Wire schema and offline inspection/packaging CLI |
 
-Requirements: JDK 17, Python 3.12+ and the Android SDK.
+## Build and verify
+
+Requirements: JDK 17, Python 3.12+, and the Android SDK (`platforms;android-35`, `build-tools;36.0.0`).
 
 ```sh
 ./scripts/verify.sh
 ```
 
-To build a compatibility bundle and the integrated Lab APK, follow [development and builds](docs/development.md). To use the components in another Android installer, see [host integration](docs/integration.md).
-
-| Component | Purpose |
-|---|---|
-| `adapter-core` | Detect apps and prepare compatible APKs on Android or the JVM |
-| `account-android` | Sign in and carry the account into an installed app |
-| `installer-android` | Sign prepared copies, install them and restore interrupted work |
-| `embedded-bootstrap` and `runtime` | Run the compatibility layer inside the target app |
-| `tools`, `scripts` and `profiles` | Extract protocols and maintain application support |
-
-## Maintaining support
-
-[The maintenance guide](docs/maintenance.md) covers protocol changes, application profiles and repeatable builds. [Contributing profiles](CONTRIBUTING.md) explains how to add and test one. Profiles identify the source version and the changes to apply, so updates use the same preparation pipeline.
+For host integration details, see [host integration](docs/integration.md). For protocol updates and profile maintenance, see [maintenance](docs/maintenance.md) and [contributing](CONTRIBUTING.md).
 
 ## License
 

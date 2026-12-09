@@ -22,7 +22,8 @@ class IntegrityRegression(unittest.TestCase):
         adapter = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(adapter)
         cls.research = Path(os.environ['VD_RESEARCH_ROOT'])
-        cls.profile = json.loads(Path(os.environ.get('MATRIX_VD_PROFILE',ROOT/'profiles/vd/client-1.34.22.0-research.json')).read_text())
+        raw_profile = json.loads(Path(os.environ.get('MATRIX_VD_PROFILE',ROOT/'profiles/vd/recipe.json')).read_text())
+        cls.profile = raw_profile['profile'] if 'profile' in raw_profile else raw_profile
         cls.rule = cls.profile['managedLoaderIntegrity']
         cls.image = (cls.research/'managed'/cls.rule['assembly']).read_bytes()
         import zipfile
