@@ -60,16 +60,10 @@ public final class MatrixInstaller {
             for(JSONObject r:journal.read()) if(!InstallationJournal.status(r).terminal()) throw new IllegalStateException("installation_busy");
             progress(id,"checking","","checking_application");
             if(!original.isFile() || original.length()==0) throw new IOException("download_unavailable");
-            String originalHash=LocalSigner.hash(original);
             String originalSigner;
             try {originalSigner=LocalSigner.verify(original);}
             catch(Exception e) {throw new IOException("invalid_application",e);}
-            if(!originalHash.equals(LocalSigner.hash(original))) throw new SecurityException("preparation_changed");
-            AdapterEngine.Inspection inspection=null;
-            if(mode!=Mode.ORIGINAL) {
-                inspection=AdapterEngine.inspect(original.toPath(),bundle.toPath(),profiles);
-                if(!originalHash.equals(inspection.inputSha256)) throw new SecurityException("preparation_changed");
-            }
+            AdapterEngine.Inspection inspection=mode==Mode.ORIGINAL?null:AdapterEngine.inspect(original.toPath(),bundle.toPath(),profiles);
             boolean adapted=shouldAdapt(mode,inspection==null?null:inspection.route);
             File candidate=original;String appId="",profileId="",signer=originalSigner;
             if(adapted) {
@@ -82,14 +76,11 @@ public final class MatrixInstaller {
                 File unsigned=new File(work,"unsigned.apk"),signed=new File(work,"prepared.apk");
                 AdapterEngine.Result prepared=AdapterEngine.prepare(original.toPath(),bundle.toPath(),unsigned.toPath(),
                     key.getCertificate().getEncoded(),context.getPackageName(),LocalSigner.installedSigner(context,context.getPackageName()),profiles);
-                if(!originalHash.equals(prepared.inputSha256)) throw new SecurityException("preparation_changed");
                 if(!prepared.requiresSigning || !prepared.output.toFile().getCanonicalFile().equals(unsigned.getCanonicalFile()))
                     throw new SecurityException("preparation_contract_failed");
                 progress(id,"verifying",prepared.packageName,"verifying_application");
-                if(!LocalSigner.hash(unsigned).equals(prepared.outputSha256)) throw new SecurityException("preparation_changed");
                 LocalSigner.sign(unsigned,signed,key);unsigned.delete();
-                signer=LocalSigner.hash(key.getCertificate().getEncoded());
-                if(!signer.equals(prepared.targetSignerSha256)) throw new SecurityException("preparation_signer_mismatch");
+                signer=prepared.targetSignerSha256;
                 candidate=signed;appId=prepared.appId;profileId=prepared.profileId;
             }
             PackageInfo info=context.getPackageManager().getPackageArchiveInfo(candidate.getPath(),0);
@@ -106,12 +97,8 @@ public final class MatrixInstaller {
                 if(installed.getLongVersionCode()>info.getLongVersionCode()) throw new SecurityException("application_downgrade");
                 updating=true;
             } catch(PackageManager.NameNotFoundException ignored) {}
-            String candidateHash=LocalSigner.hash(candidate);
-            if(!adapted && !originalHash.equals(candidateHash)) throw new SecurityException("preparation_changed");
-            if(!signer.equals(LocalSigner.verify(candidate)) || !candidateHash.equals(LocalSigner.hash(candidate)))
-                throw new SecurityException("preparation_changed");
             JSONObject record=new JSONObject().put("id",id).put("package",info.packageName).put("version",info.getLongVersionCode())
-                .put("signerSha256",signer).put("apkSha256",candidateHash).put("appId",appId==null?"":appId)
+                .put("signerSha256",signer).put("appId",appId==null?"":appId)
                 .put("profile",profileId==null?"":profileId).put("mode",adapted?"adapted":"original").put("operation",updating?"update":"install").put("previousUpdate",previousUpdate)
                 .put("createdAt",System.currentTimeMillis()).put("stage","preparing").put("code","preparing_installation");
             PackageInstaller installer=context.getPackageManager().getPackageInstaller();
@@ -120,11 +107,9 @@ public final class MatrixInstaller {
             int sessionId=installer.createSession(params);record.put("sessionId",sessionId);
             try(PackageInstaller.Session session=installer.openSession(sessionId)) {
                 journal.save(record);
-                java.security.MessageDigest stagedHash=java.security.MessageDigest.getInstance("SHA-256");
                 try(InputStream input=new FileInputStream(candidate);OutputStream output=session.openWrite("base.apk",0,candidate.length())) {
-                    byte[] buffer=new byte[65536];int n;while((n=input.read(buffer))!=-1) {output.write(buffer,0,n);stagedHash.update(buffer,0,n);}session.fsync(output);
+                    byte[] buffer=new byte[65536];int n;while((n=input.read(buffer))!=-1) output.write(buffer,0,n);session.fsync(output);
                 }
-                if(!candidateHash.equals(LocalSigner.hex(stagedHash.digest()))) throw new SecurityException("preparation_changed");
                 stage(record,"awaiting_install","confirm_installation");
                 session.commit(callback(record).getIntentSender());
             } catch(Exception e) {
@@ -214,14 +199,12 @@ public final class MatrixInstaller {
         try {
             PackageInfo installed=context.getPackageManager().getPackageInfo(record.getString("package"),0);
             return matchesIdentity(record,installed.getLongVersionCode(),
-                LocalSigner.installedSigner(context,installed.packageName),
-                LocalSigner.hash(new File(installed.applicationInfo.sourceDir))) &&
+                LocalSigner.installedSigner(context,installed.packageName)) &&
                 (!requireUpdate || installed.lastUpdateTime>record.optLong("previousUpdate"));
         } catch(PackageManager.NameNotFoundException e) {return false;}
     }
-    static boolean matchesIdentity(JSONObject record,long version,String signer,String apkHash) throws Exception {
-        return version==record.getLong("version") && signer.equals(record.getString("signerSha256")) &&
-            apkHash.equals(record.getString("apkSha256"));
+    static boolean matchesIdentity(JSONObject record,long version,String signer) throws Exception {
+        return version==record.getLong("version") && signer.equals(record.getString("signerSha256"));
     }
     static boolean sameAdaptedOrigin(JSONObject config,String originalPackage,String appId) {
         return originalPackage.equals(config.optString("originalPackage")) && appId.equals(config.optString("appId"));

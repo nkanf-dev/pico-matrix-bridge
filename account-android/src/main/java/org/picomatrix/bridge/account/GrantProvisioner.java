@@ -20,8 +20,6 @@ public final class GrantProvisioner {
         verifyReceiver(context,packageName,expected);
         SessionStore store=SessionStore.get(context);long epoch=store.generation();
         JSONObject grant=new MatrixAccount(context).grantFor(appId,packageName);
-        verifyReceiver(context,packageName,expected);
-        if(!expected.equals(grant.getString("signerSha256"))) throw new SecurityException("Grant receiver changed");
         if(launchTarget) {
             Intent launch=context.getPackageManager().getLaunchIntentForPackage(packageName);
             if(launch==null) throw new IllegalStateException("Adapted application has no launch activity");
@@ -36,7 +34,7 @@ public final class GrantProvisioner {
             synchronized(store) {
                 // Logout linearizes before or after this call, never between its
                 // final generation check and sending the grant.
-                store.check(epoch);verifyReceiver(context,packageName,expected);
+                store.check(epoch);
                 Bundle reply=provider.call("provision",null,args);
                 if(reply==null || !reply.getBoolean("accepted")) throw new IllegalStateException("Account handoff failed");
             }

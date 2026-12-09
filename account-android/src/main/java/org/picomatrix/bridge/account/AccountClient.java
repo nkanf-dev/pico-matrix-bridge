@@ -127,9 +127,7 @@ public class AccountClient {
             "signature",signature,"app_identity",hex(MessageDigest.getInstance("MD5").digest(identity.packageName.getBytes(StandardCharsets.UTF_8))),
             "aid","308733","skip_confirm","false","response_type","access_token","source","native"),true,session);
         AccountData.validateToken(token);token.put("obtained_at",System.currentTimeMillis()/1000);
-        JSONObject grant=AccountData.grant(identity,signature,signer,token,user(identity,token.getString("access_token")));
-        if(!signer.equals(TargetIdentity.signerSha256(context,identity.packageName))) throw new SecurityException("Application changed during authorization");
-        return grant;
+        return AccountData.grant(identity,signature,signer,token,user(identity,token.getString("access_token")));
     }
     /** Always obtain a new grant. Host storage never owns the target's rotating tokens. */
     public JSONObject grantFor(String appId,String installedPackage) throws Exception {

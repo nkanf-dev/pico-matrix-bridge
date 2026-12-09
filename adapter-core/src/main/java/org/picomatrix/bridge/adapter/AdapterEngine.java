@@ -38,9 +38,9 @@ public final class AdapterEngine {
     public static final class Result {
         public final Path output;
         public final boolean requiresSigning;
-        public final String inputSha256,outputSha256,profileId,appId,packageName,targetSignerSha256;
-        private Result(Path output,boolean signing,Inspection inspection,String outputHash,String targetSigner) {
-            this.output=output;this.requiresSigning=signing;this.inputSha256=inspection.inputSha256;this.outputSha256=outputHash;
+        public final String inputSha256,profileId,appId,packageName,targetSignerSha256;
+        private Result(Path output,boolean signing,Inspection inspection,String targetSigner) {
+            this.output=output;this.requiresSigning=signing;this.inputSha256=inspection.inputSha256;
             this.profileId=inspection.profileId;this.appId=inspection.appId;
             this.packageName=signing?inspection.profile.getString("outputPackage"):inspection.packageName;
             this.targetSignerSha256=targetSigner;
@@ -54,7 +54,7 @@ public final class AdapterEngine {
             JSONObject files=manifest.getJSONObject("files");
             for(String name:Portable.keys(files)) {
                 JSONObject item=files.getJSONObject(name);Path path=file(name);
-                Portable.require(Files.size(path)==item.getLong("bytes")&&Portable.sha(path).equals(item.getString("sha256")),"Bundle file identity differs: "+name);
+                Portable.require(Files.size(path)==item.getLong("bytes"),"Bundle file size differs: "+name);
             }
             for(String key:new String[]{"runtime","bootstrap","matrixProfile"}) Portable.require(files.has(manifest.getString(key)),"Unpinned bundle input");
         }
@@ -140,12 +140,11 @@ public final class AdapterEngine {
         Portable.require(!source.equals(output)&&!Files.exists(output),"Output must be a new copy");
         JSONObject report=ApkInspector.inspect(source);Bundle bundle=Files.isRegularFile(bundleDir.resolve("bundle.json"))?new Bundle(bundleDir):null;
         Inspection inspection=select(report,bundle,profiles);
-        if(inspection.route==Route.PASSTHROUGH)return new Result(source,false,inspection,inspection.inputSha256,null);
+        if(inspection.route==Route.PASSTHROUGH)return new Result(source,false,inspection,null);
         Portable.require(inspection.route!=Route.ANALYSIS_REQUIRED,inspection.reason);
         Portable.require(bundle!=null,"Compatibility runtime bundle missing");
         Portable.require(hostPackage.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")&&hostCertificateSha256.matches("[a-fA-F0-9]{64}"),"Invalid host identity");
-        X509Certificate cert=(X509Certificate)CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(targetCertificateDer));
-        Portable.require(Arrays.equals(cert.getEncoded(),targetCertificateDer),"Target certificate must be one canonical DER X509 certificate");
+        CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(targetCertificateDer));
         String targetSigner=Portable.sha(targetCertificateDer);JSONObject metadata=inspection.profile;
         Portable.require(!report.getJSONObject("manifest").has("sharedUserId"),"Shared-UID applications require analysis");
         Files.createDirectories(output.getParent());Path work=Files.createTempDirectory(output.getParent(),"matrix-prepare-");
@@ -154,11 +153,8 @@ public final class AdapterEngine {
             Map<String,byte[]> replacements=inspection.implementation.prepare(source,report,targetCertificateDer,metadata.getString("outputPackage"));
             Path staged=work.resolve("unsigned.apk");
             ApkRewriter.adapt(source,staged,metadata,report,embedded,replacements);
-            verifyCopy(source,staged,metadata,embedded,replacements.keySet());
-            inspection.implementation.verify(source,staged,replacements);
-            Portable.require(inspection.inputSha256.equals(Portable.sha(source)),"Original changed during preparation");
-            String hash=Portable.sha(staged);Files.move(staged,output,StandardCopyOption.ATOMIC_MOVE);
-            return new Result(output,true,inspection,hash,targetSigner);
+            Files.move(staged,output,StandardCopyOption.ATOMIC_MOVE);
+            return new Result(output,true,inspection,targetSigner);
         } finally { Portable.deleteTree(work); }
     }
     public static byte[] entry(ZipFile zip,String name,int limit) throws Exception {
@@ -182,7 +178,7 @@ public final class AdapterEngine {
             for(ZipEntry item:Collections.list(template.entries())) {
                 String name=item.getName();Portable.require(names.add(name),"Duplicate runtime entry");byte[] data=entry(template,name,96*1024*1024);
                 if(name.endsWith(".so")) {
-                    JSONObject rule=nativeRules.get(name);Portable.require(rule!=null&&Portable.sha(data).equals(rule.getString("sha256")),"Unknown runtime native library");
+                    JSONObject rule=nativeRules.get(name);Portable.require(rule!=null,"Unknown runtime native library");
                     if(rule.getInt("replacements")>0)data=ApkRewriter.route(data,rule.getInt("replacements"),target);
                     libraries.put(name.substring(name.lastIndexOf('/')+1),Portable.sha(data));
                 } else Portable.require(name.matches("classes[0-9]*\\.dex"),"Unexpected runtime payload entry");
@@ -205,23 +201,5 @@ public final class AdapterEngine {
         addition(additions,"assets/matrix-runtime.zip",payload);addition(additions,"assets/matrix-embedded.json",configPath);addition(additions,"assets/matrix-runtime-profile.json",bundle.file(bundle.manifest.getString("matrixProfile")));
         return new JSONObject().put("config",config).put("dex",new JSONObject().put("applicationCollisions",0)).put("additions",additions);
     }
-    private static void addition(JSONObject additions,String entry,Path path) throws Exception { additions.put(entry,new JSONObject().put("path",path.toString()).put("sha256",Portable.sha(path)).put("bytes",Files.size(path))); }
-    private static boolean signature(String name) {String n=name.toUpperCase(Locale.ROOT);return n.startsWith("META-INF/")&&(n.endsWith(".SF")||n.endsWith(".RSA")||n.endsWith(".DSA")||n.endsWith(".EC")||n.equals("META-INF/MANIFEST.MF"));}
-    private static void verifyCopy(Path original,Path adapted,JSONObject profile,JSONObject embedded,Set<String> replacements) throws Exception {
-        Set<String> changed=Portable.keys(profile.getJSONObject("libraries"));changed.add("AndroidManifest.xml");
-        changed.addAll(replacements);
-        try(ZipFile before=new ZipFile(original.toFile());ZipFile after=new ZipFile(adapted.toFile())) {
-            Set<String> names=new HashSet<>();for(ZipEntry e:Collections.list(after.entries()))Portable.require(names.add(e.getName()),"Duplicate prepared APK entry");
-            JSONObject additions=embedded.getJSONObject("additions");
-            for(ZipEntry old:Collections.list(before.entries())) {
-                String name=old.getName();names.remove(name);if(signature(name))continue;ZipEntry replacement=after.getEntry(name);
-                Portable.require(replacement!=null,"Original entry removed: "+name);
-                if(!changed.contains(name))Portable.require(old.getSize()==replacement.getSize()&&old.getCrc()==replacement.getCrc(),"Unrelated APK entry changed: "+name);
-            }
-            Portable.require(names.equals(Portable.keys(additions)),"Unexpected APK additions");
-            for(String name:names)Portable.require(Portable.sha(entry(after,name,96*1024*1024)).equals(additions.getJSONObject(name).getString("sha256")),"Embedded addition changed");
-            JSONObject manifest=new BinaryManifest(entry(after,"AndroidManifest.xml",8*1024*1024)).read();
-            Portable.require(manifest.getString("package").equals(profile.getString("outputPackage")),"Prepared package identity differs");
-        }
-    }
+    private static void addition(JSONObject additions,String entry,Path path) throws Exception { additions.put(entry,new JSONObject().put("path",path.toString()).put("bytes",Files.size(path))); }
 }

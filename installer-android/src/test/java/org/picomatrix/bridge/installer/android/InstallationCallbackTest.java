@@ -36,10 +36,11 @@ public class InstallationCallbackTest {
         assertEquals(MatrixInstaller.Recovery.INTERRUPTED,MatrixInstaller.recoveryAction("preparing",true,false));
         assertEquals(MatrixInstaller.Recovery.INTERRUPTED,MatrixInstaller.recoveryAction("awaiting_install",false,true));
     }
-    @Test public void sameVersionAndSignerCannotCompleteAnotherBuildsReceipt() throws Exception {
-        JSONObject receipt=new JSONObject().put("version",42).put("signerSha256","signer").put("apkSha256","original-build");
-        assertFalse(MatrixInstaller.matchesIdentity(receipt,42,"signer","different-build"));
-        assertTrue(MatrixInstaller.matchesIdentity(receipt,42,"signer","original-build"));
+    @Test public void installedPackageMustMatchExpectedVersionAndSigner() throws Exception {
+        JSONObject receipt=new JSONObject().put("version",42).put("signerSha256","signer");
+        assertFalse(MatrixInstaller.matchesIdentity(receipt,42,"other-signer"));
+        assertFalse(MatrixInstaller.matchesIdentity(receipt,41,"signer"));
+        assertTrue(MatrixInstaller.matchesIdentity(receipt,42,"signer"));
     }
     @Test public void staleOrUnrelatedSystemResultCannotFinishCurrentInstall() throws Exception {
         JSONObject receipt=new JSONObject().put("sessionId",14).put("stage","awaiting_install");

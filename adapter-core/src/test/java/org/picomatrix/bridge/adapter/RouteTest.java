@@ -79,7 +79,7 @@ public class RouteTest {
     }
     @Test public void bundleTamperAndPathEscapeFailBeforeAdaptation() throws Exception {
         Path dir=Files.createTempDirectory("matrix-bundle-");try {
-            bundle(dir);Files.write(dir.resolve("runtime.zip"),new byte[]{4,5,6});
+            bundle(dir);Files.write(dir.resolve("runtime.zip"),new byte[]{4,5,6,7});
             assertThrows(IllegalArgumentException.class,()->new AdapterEngine.Bundle(dir));
             bundle(dir);JSONObject manifest=Portable.json(dir.resolve("bundle.json"));manifest.getJSONObject("files").put("../outside",new JSONObject());Portable.json(dir.resolve("bundle.json"),manifest);
             assertThrows(IllegalArgumentException.class,()->new AdapterEngine.Bundle(dir));

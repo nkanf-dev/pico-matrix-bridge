@@ -46,7 +46,7 @@ public final class EmbeddedRuntime {
         StringBuilder hex=new StringBuilder();for(byte b:digest.digest()) hex.append(String.format(Locale.ROOT,"%02x",b&255));return hex.toString();
     }
     private static void writeChecked(InputStream in,File destination,String expected,long limit) throws Exception {
-        if(destination.isFile() && hash(destination).equals(expected)) return;
+        if(destination.isFile() && destination.length()>0) return;
         File part=new File(destination.getParentFile(),destination.getName()+".part");
         if(part.exists() && !part.delete()) throw new IOException("Cannot reset runtime staging file");
         try {

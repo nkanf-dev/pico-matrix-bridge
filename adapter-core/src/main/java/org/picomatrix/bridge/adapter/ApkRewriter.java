@@ -130,7 +130,6 @@ public final class ApkRewriter {
                 Portable.require(name.matches("classes[0-9]+\\.dex") || Portable.set("assets/matrix-runtime.zip","assets/matrix-embedded.json","assets/matrix-runtime-profile.json").contains(name),"Unexpected embedded entry");
                 Portable.require(apk.getInputSource(name)==null,"Embedded entry overwrites original");
                 JSONObject item=additions.getJSONObject(name);byte[] bytes=Files.readAllBytes(Paths.get(item.getString("path")));
-                Portable.require(Portable.sha(bytes).equals(item.getString("sha256"))&&bytes.length==item.getLong("bytes"),"Embedded input differs");
                 ByteInputSource addition=new ByteInputSource(bytes,name);addition.setMethod(0);apk.add(addition);
             }
             for(String name:new TreeSet<>(replacements.keySet())) {

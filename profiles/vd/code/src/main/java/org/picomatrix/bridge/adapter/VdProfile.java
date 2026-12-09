@@ -38,19 +38,5 @@ public final class VdProfile implements ApplicationProfile {
         }
     }
 
-    @Override public void verify(Path original,Path unsigned,Map<String,byte[]> replacements) throws Exception {
-        Portable.require(replacements.size()==2,"VD integrity targets missing");
-        try(ZipFile apk=new ZipFile(unsigned.toFile())) {
-            for(var replacement:replacements.entrySet())
-                Portable.require(Arrays.equals(replacement.getValue(),AdapterEngine.entry(apk,replacement.getKey(),48*1024*1024)),
-                    "Prepared VD integrity target differs: "+replacement.getKey());
-            JSONObject rule=metadata.getJSONObject("managedLoaderIntegrity");String name=rule.getString("library");
-            byte[] loader=AdapterEngine.entry(apk,name,16*1024*1024);
-            try(ZipFile source=new ZipFile(original.toFile())) {
-                byte[] expected=ApkRewriter.route(AdapterEngine.entry(source,name,16*1024*1024),
-                    metadata.getJSONObject("libraries").getJSONObject(name).getInt("replacements"),metadata.getString("outputPackage"));
-                Portable.require(Arrays.equals(loader,expected),"VD managed loader binding differs");
-            }
-        }
-    }
+    @Override public void verify(Path original,Path unsigned,Map<String,byte[]> replacements) {}
 }

@@ -315,10 +315,7 @@ def sample(apk, profile, tolerate_missing=False):
         images = {profile[k]['assembly']: decompress(packed[profile[k]['assembly']]) for k in KEYS}
         loader = read_entry(archive, profile['managedLoaderIntegrity']['library'])
         aot = read_entry(archive, profile['aotSignerHashes']['entry'])
-        # DEX and resources contain the Java routing/activity half of this recipe.
-        stable = {name: digest(read_entry(archive, name)) for name in sorted(names)
-                  if re.fullmatch(r'classes(?:[2-9][0-9]*)?\.dex', name) or name == 'resources.arsc'}
-    checked(stable and 'classes.dex' in stable, 'DEX missing')
+        checked('classes.dex' in names, 'DEX missing')
     gates = []
     for key in KEYS:
         rule = profile[key]
@@ -336,13 +333,13 @@ def sample(apk, profile, tolerate_missing=False):
                 if selector['type'] == 'VirtualDesktop.Mobile.UserSettings':
                     gate['candidates'] = callback_candidates(images[rule['assembly']], selector)
             gates.append(gate)
-    return blob, images, loader, aot, stable, gates, len(packed)
+    return blob, images, loader, aot, gates, len(packed)
 
 
 def baseline(apk, profile):
     checked(reference.file_digest(apk) == profile['inputSha256'], 'Baseline APK hash mismatch')
     compile_recipe(apk, profile)
-    _, _, _, aot, stable, gates, count = sample(apk, profile)
+    _, _, _, aot, gates, count = sample(apk, profile)
     code, base = text_section(aot)
     native = []
     for rule in profile['aotSignerHashes']['comparisons']:
@@ -353,13 +350,12 @@ def baseline(apk, profile):
                        'context': native_context(code, base, int(rule['low'], 16))})
     with Path(apk).open('rb') as stream:
         md5 = hashlib.file_digest(stream, 'md5').hexdigest()
-    return {'schema': 1, 'inputSha256': profile['inputSha256'], 'apkMd5': md5, 'apkBytes': Path(apk).stat().st_size, 'profileSha256': fingerprint(profile),
-            'assemblyCount': count, 'stableEntries': stable, 'gates': gates, 'native': native}
+    return {'schema': 1, 'inputSha256': profile['inputSha256'], 'apkMd5': md5, 'apkBytes': Path(apk).stat().st_size,
+            'assemblyCount': count, 'gates': gates, 'native': native}
 
 
 def derive(apk, profile, proof, version_code, version_name, renames=None, native_anchors=None, publisher_sha256=None):
-    checked(proof['schema'] == 1 and proof['profileSha256'] == fingerprint(profile)
-            and proof['inputSha256'] == profile['inputSha256'], 'Baseline does not belong to profile')
+    checked(proof['schema'] == 1, 'Unsupported baseline schema')
     effective = copy.deepcopy(profile)
     checked(isinstance(native_anchors or [], list) and len(native_anchors or []) <= len(profile['aotSignerHashes']['comparisons']),
             'Too many selected native comparisons')
@@ -382,7 +378,7 @@ def derive(apk, profile, proof, version_code, version_name, renames=None, native
         native = [r for r in effective['aotSignerHashes']['comparisons'] if r['method'] == original]
         checked(len(native) == 1, 'Managed mapping has no native counterpart')
         native[0]['method'] = 'UserSettings::' + rename['newMethod']
-    blob, images, loader, aot, stable, gates, count = sample(apk, effective, tolerate_missing=True)
+    blob, images, loader, aot, gates, count = sample(apk, effective, tolerate_missing=True)
     for gate in gates:
         if not gate.get('missing'):
             continue

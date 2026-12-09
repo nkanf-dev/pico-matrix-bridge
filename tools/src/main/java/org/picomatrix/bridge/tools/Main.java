@@ -37,7 +37,7 @@ public final class Main {
             if(args.length==9)profiles.add(new GenericMatrixProfile(new JSONObject(Files.readString(Path.of(args[8])))));
             AdapterEngine.Result result=AdapterEngine.prepare(Path.of(args[1]),Path.of(args[2]),Path.of(args[3]),Files.readAllBytes(Path.of(args[4])),args[5],args[6],profiles);
             JSONObject json=new JSONObject().put("output",result.output.toString()).put("requiresSigning",result.requiresSigning).put("inputSha256",result.inputSha256)
-                .put("outputSha256",result.outputSha256).put("profileId",result.profileId).put("appId",result.appId).put("package",result.packageName).put("targetSignerSha256",result.targetSignerSha256);
+                .put("profileId",result.profileId).put("appId",result.appId).put("package",result.packageName).put("targetSignerSha256",result.targetSignerSha256);
             Files.writeString(Path.of(args[3]+".json"),json.toString(2)+"\n");System.out.println(json);return;
         }
         if(args.length==5 && args[0].equals("apply-vd-recipe")) {
