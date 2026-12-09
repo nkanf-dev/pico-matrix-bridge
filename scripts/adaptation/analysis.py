@@ -25,6 +25,7 @@ from compile import compile_recipe, method
 
 KEYS = ('managedSigner', 'managedLoaderIntegrity', 'managedSignerHashes')
 MAX_ENTRY = 64 * 1024 * 1024
+ALLOWED_PACKAGE_LENGTH_TYPE = re.compile(r'^(?:[A-Za-z_][A-Za-z0-9_]*\.)*AndroidNativeWindow$')
 
 
 def checked(condition, message):
@@ -321,7 +322,10 @@ def sample(apk, profile, tolerate_missing=False):
     gates = []
     for key in KEYS:
         rule = profile[key]
-        for selector in rule.get('methods', [rule]):
+        selectors = list(rule.get('methods', [rule]))
+        if key == 'managedSigner':
+            selectors.extend(rule.get('packageLengthChecks', []))
+        for selector in selectors:
             gate = {'assembly': rule['assembly'], 'type': selector['type'], 'method': selector['method']}
             try:
                 gate.update(managed_gate(images[rule['assembly']], selector))
@@ -400,7 +404,34 @@ def derive(apk, profile, proof, version_code, version_name, renames=None, native
         options = callback_candidates(images[effective['managedSignerHashes']['assembly']], selector)
         checked(sum(r['method'] == rename['newMethod'] for r in options) == 1,
                 'Selected managed method is not present in the APK')
-    checked(len(gates) == len(proof['gates']), 'Managed gate set changed')
+    expected_length = len(effective['package'])
+    android_assembly = effective['managedSigner']['assembly']
+    discovered_android = []
+    for asm_name, asm_bytes in images.items():
+        found = reference.discover_package_length_checks(dnfile.dnPE(data=asm_bytes), expected_length)
+        if asm_name != android_assembly:
+            checked(not found, 'Unexpected package length check in ' + asm_name)
+        else:
+            discovered_android = [
+                {'type': type_name, 'method': method_name, 'expectedLength': expected_length, 'count': len(matches)}
+                for type_name, method_name, _, _, matches in sorted(found, key=lambda item: (item[0], item[1]))
+            ]
+    added_length_gates = 0
+    existing_length_checks = effective['managedSigner'].get('packageLengthChecks')
+    if existing_length_checks is not None:
+        checked(discovered_android == existing_length_checks, 'Package length checks changed or unexpected check discovered')
+    elif discovered_android:
+        checked(len(discovered_android) == 1 and
+                ALLOWED_PACKAGE_LENGTH_TYPE.fullmatch(discovered_android[0]['type']) is not None and
+                discovered_android[0]['method'] == 'set_Surface' and discovered_android[0]['count'] == 1,
+                'Unexpected package length check requires review: ' + discovered_android[0]['type'] + '::' + discovered_android[0]['method'])
+        effective['managedSigner']['packageLengthChecks'] = discovered_android
+        check = discovered_android[0]
+        gate = {'assembly': android_assembly, 'type': check['type'], 'method': check['method'],
+                **managed_gate(images[android_assembly], check)}
+        gates.insert(1, gate)
+        added_length_gates = 1
+    checked(len(gates) == len(proof['gates']) + added_length_gates, 'Managed gate set changed')
     checked(all(not gate.get('missing') for gate in gates), 'Managed gate missing')
     result = copy.deepcopy(effective)
     result.update(id=f'vd-{version_name}-{version_code}-arm64-research', versionCode=version_code,
@@ -420,7 +451,8 @@ def derive(apk, profile, proof, version_code, version_name, renames=None, native
         result[key]['assemblySha256'] = digest(images[result[key]['assembly']])
     result['aotSignerHashes']['sha256'] = digest(aot)
     code, base = text_section(aot)
-    ranges = method_ranges(aot, [gate['token'] for gate in gates])
+    mobile_assembly = result['managedSignerHashes']['assembly']
+    ranges = method_ranges(aot, [gate['token'] for gate in gates if gate['assembly'] == mobile_assembly])
     used = set()
     for old, anchor, rule in zip(profile['aotSignerHashes']['comparisons'], proof['native'], result['aotSignerHashes']['comparisons']):
         checked(anchor['method'] == old['method'], 'Native baseline order changed')

@@ -250,8 +250,9 @@ public final class MatrixInstaller {
         try {
             GrantProvisioner.provision(context,record.getString("appId"),record.getString("package"),record.getString("signerSha256"));
             stage(record,"installed","installed");
-        } catch(Exception ignored) {
+        } catch(Exception e) {
             // Installation succeeded. The target's normal login remains available.
+            android.util.Log.w("MatrixInstaller","Account handoff failed for "+record.optString("package")+": "+e.getClass().getSimpleName());
             stage(record,"installed_login_required","open_app_to_sign_in");
         }
     }

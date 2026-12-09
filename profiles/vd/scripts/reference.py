@@ -24,7 +24,7 @@ import zipfile
 import dnfile
 from dncil.cil.body import CilMethodBody
 from dncil.cil.body.reader import CilMethodBodyReaderBytes
-from dncil.clr.token import StringToken
+from dncil.clr.token import StringToken, Token
 from elftools.elf.elffile import ELFFile
 import lz4.block
 
@@ -59,12 +59,71 @@ def pack_int(value):
     checked(value < 0x20000000, 'oversized metadata string')
     return (value | 0xc0000000).to_bytes(4, 'big')
 
-def patch_assembly(image, certificate, rule):
+def full_type_name(typedef):
+    namespace = str(typedef.TypeNamespace)
+    name = str(typedef.TypeName)
+    return f'{namespace}.{name}' if namespace else name
+
+def called_member(pe, instruction):
+    token = instruction.operand
+    if instruction.opcode.name not in ('call', 'callvirt') or not isinstance(token, Token):
+        return None
+    table = token.value >> 24
+    index = (token.value & 0xffffff) - 1
+    if table == 0x0a and 0 <= index < len(pe.net.mdtables.MemberRef.rows):
+        row = pe.net.mdtables.MemberRef.rows[index]
+        owner = row.Class.row
+        if hasattr(owner, 'TypeName'):
+            return f'{full_type_name(owner)}::{row.Name}'
+    elif table == 0x06 and 0 <= index < len(pe.net.mdtables.MethodDef.rows):
+        row = pe.net.mdtables.MethodDef.rows[index]
+        for typ in pe.net.mdtables.TypeDef:
+            if any(x.row is row for x in typ.MethodList):
+                return f'{full_type_name(typ)}::{row.Name}'
+    return None
+
+def find_package_length_operands(pe, body, expected_length):
+    """Locate `Context.get_PackageName().Length == expected_length` operands in one method."""
+    matches = []
+    instructions = body.instructions
+    for idx in range(len(instructions) - 3):
+        pkg_call = called_member(pe, instructions[idx])
+        len_call = called_member(pe, instructions[idx + 1])
+        load, cmp_ins = instructions[idx + 2], instructions[idx + 3]
+        if not (pkg_call and pkg_call.startswith('Android.') and pkg_call.endswith('::get_PackageName')):
+            continue
+        if len_call != 'System.String::get_Length' or cmp_ins.opcode.name != 'ceq':
+            continue
+        if load.opcode.name == 'ldc.i4.s' and load.operand == expected_length:
+            matches.append((load, 'packageLength8', 0x1f, 1))
+        elif load.opcode.name == 'ldc.i4' and load.operand == expected_length:
+            matches.append((load, 'packageLength32', 0x20, 4))
+    return matches
+
+def discover_package_length_checks(pe, expected_length):
+    """Scan every method in a managed PE for package-name length checks."""
+    found = []
+    for typ in pe.net.mdtables.TypeDef:
+        type_name = full_type_name(typ)
+        for ref in typ.MethodList:
+            row = ref.row
+            if not row.Rva:
+                continue
+            try:
+                body = CilMethodBody(CilMethodBodyReaderBytes(pe.get_data(row.Rva)))
+            except Exception:
+                continue
+            matches = find_package_length_operands(pe, body, expected_length)
+            if matches:
+                found.append((type_name, str(row.Name), row, body, matches))
+    return found
+
+def patch_assembly(image, certificate, rule, target_package=None):
     checked(digest(image) == rule['assemblySha256'], 'VD managed assembly changed')
     pe = dnfile.dnPE(data=image)
     checked(not pe.net.struct.Flags & 8, 'strong-name signed managed assembly needs separate analysis')
     methods = [m.row for t in pe.net.mdtables.TypeDef
-               if f'{t.TypeNamespace}.{t.TypeName}' == rule['type']
+               if full_type_name(t) == rule['type']
                for m in t.MethodList if str(m.row.Name) == rule['method']]
     checked(len(methods) == 1, 'VD entry method is missing or ambiguous')
     method = methods[0]
@@ -91,22 +150,63 @@ def patch_assembly(image, certificate, rule):
     checked(len(new_entry) <= prefix + old_size, 'new certificate cannot fit without relocating metadata')
     updated = bytearray(image)
     updated[at:at + prefix + old_size] = new_entry.ljust(prefix + old_size, b'\0')
+    allowed_bytes = set(range(at, at + prefix + old_size))
+    length_changes = []
+    for check in rule.get('packageLengthChecks', []):
+        checked(isinstance(target_package, str) and len(target_package) > 0, 'target package required for package length check')
+        rows = [m.row for t in pe.net.mdtables.TypeDef
+                if full_type_name(t) == check['type']
+                for m in t.MethodList if str(m.row.Name) == check['method']]
+        checked(len(rows) == 1, 'package length check method missing or ambiguous')
+        check_method = rows[0]
+        check_body = CilMethodBody(CilMethodBodyReaderBytes(pe.get_data(check_method.Rva)))
+        matches = find_package_length_operands(pe, check_body, check['expectedLength'])
+        checked(len(matches) == check['count'], 'package length check count changed')
+        for ins, kind, opcode, width in matches:
+            op_at = pe.get_offset_from_rva(check_method.Rva) + ins.offset + 1
+            checked(image[op_at - 1] == opcode, 'package length opcode does not match IL')
+            checked(not any(b in allowed_bytes for b in range(op_at, op_at + width)), 'overlapping package length operand')
+            if width == 1:
+                checked(len(target_package) <= 127, 'target package length exceeds signed byte operand')
+                checked(struct.unpack_from('<b', image, op_at)[0] == check['expectedLength'], 'package length operand changed')
+                struct.pack_into('<b', updated, op_at, len(target_package))
+            else:
+                checked(struct.unpack_from('<i', image, op_at)[0] == check['expectedLength'], 'package length operand changed')
+                struct.pack_into('<i', updated, op_at, len(target_package))
+            allowed_bytes.update(range(op_at, op_at + width))
+            length_changes.append(dict(type=check['type'], method=check['method'],
+                                       ilOffset=ins.offset - check_body.header_size,
+                                       before=check['expectedLength'], after=len(target_package), kind=kind))
     result = bytes(updated)
     reread = dnfile.dnPE(data=result)
     checked(reread.net.user_strings.get(index).value == certificate.hex(), 'signer literal failed round trip')
-    # Tokens, assembly identity, MVID, method code, and all other bytes retain their positions.
-    checked(image[:at] == result[:at] and image[at + prefix + old_size:] == result[at + prefix + old_size:],
-            'unexpected managed change outside signer literal')
+    # Tokens, assembly identity, MVID, method layout, opcodes, and all other bytes retain their positions.
+    checked(all(a == b or pos in allowed_bytes for pos, (a, b) in enumerate(zip(image, result, strict=True))),
+            'unexpected managed change outside signer literal and package length operands')
     for original_method, new_method in zip(pe.net.mdtables.MethodDef, reread.net.mdtables.MethodDef, strict=True):
         checked(original_method.Rva == new_method.Rva, 'method address moved')
         if original_method.Rva:
             old = CilMethodBody(CilMethodBodyReaderBytes(pe.get_data(original_method.Rva)))
             new = CilMethodBody(CilMethodBodyReaderBytes(reread.get_data(new_method.Rva)))
-            checked(old.raw_bytes == new.raw_bytes, 'IL or exception table changed')
-    return result, dict(stringToken=f'0x{0x70000000 + index:08x}', ilOffset=il_offset,
-                        before=digest(image), after=digest(result),
-                        originalCertificateSha256=rule['originalCertificateSha256'],
-                        adaptedCertificateSha256=digest(certificate))
+            if not length_changes:
+                checked(old.raw_bytes == new.raw_bytes, 'IL or exception table changed')
+            else:
+                checked(len(old.raw_bytes) == len(new.raw_bytes) and old.header_size == new.header_size, 'method layout changed')
+                checked(old.raw_bytes[:old.header_size] == new.raw_bytes[:new.header_size], 'method header changed')
+                for x, y in zip(old.instructions, new.instructions, strict=True):
+                    checked(x.offset == y.offset and x.opcode == y.opcode, 'control flow or opcode changed')
+                    operand_at = pe.get_offset_from_rva(original_method.Rva) + x.offset + 1
+                    if operand_at not in allowed_bytes:
+                        checked(x.get_bytes() == y.get_bytes(), 'unrelated instruction changed')
+                end = old.header_size + old.code_size
+                checked(old.raw_bytes[end:] == new.raw_bytes[end:], 'exception table changed')
+    evidence = dict(stringToken=f'0x{0x70000000 + index:08x}', ilOffset=il_offset,
+                    before=digest(image), after=digest(result),
+                    originalCertificateSha256=rule['originalCertificateSha256'],
+                    adaptedCertificateSha256=digest(certificate))
+    if length_changes:
+        evidence['packageLengthChanges'] = length_changes
+    return result, evidence
 
 def patch_loader_assembly(image, original_loader, routed_loader, rule):
     checked(digest(image) == rule['assemblySha256'], 'Pico.Platform assembly changed')
@@ -284,7 +384,7 @@ def patch_signer_hashes(image, certificate, rule):
     return bytes(result), dict(before=digest(image), after=digest(result), constants=changes,
                               ilUnchanged=False, controlFlowUnchanged=True, onlyIntegrityConstantsChanged=True)
 
-def patch_store(blob, certificate, rule, loader_rule, original_loader, routed_loader, hashes_rule):
+def patch_store(blob, certificate, rule, loader_rule, original_loader, routed_loader, hashes_rule, target_package=None):
     checked(digest(blob) == rule['sha256'], 'VD assembly store changed')
     elf = ELFFile(io.BytesIO(blob))
     section = elf.get_section_by_name('payload')
@@ -318,7 +418,7 @@ def patch_store(blob, certificate, rule, loader_rule, original_loader, routed_lo
         checked(magic == 0x5a4c4158 and 0 < original_size < 16 * 1024 * 1024, 'unexpected compression header')
         assembly = lz4.block.decompress(compressed[12:], uncompressed_size=original_size)
         if name == rule['assembly']:
-            modified, item = patch_assembly(assembly, certificate, rule)
+            modified, item = patch_assembly(assembly, certificate, rule, target_package)
         elif name == loader_rule['assembly']:
             modified, item = patch_loader_assembly(assembly, original_loader, routed_loader, loader_rule)
         else:
@@ -396,7 +496,7 @@ def main():
         aot, aot_evidence = patch_aot_signer_hashes(apk.read(profile['aotSignerHashes']['entry']),
                                                   certificate, profile['aotSignerHashes'])
     routed_loader = route_loader(original_loader, profile['libraries'][profile['managedLoaderIntegrity']['library']], profile['outputPackage'])
-    patched, evidence = patch_store(blob, certificate, profile['managedSigner'], profile['managedLoaderIntegrity'], original_loader, routed_loader, profile['managedSignerHashes'])
+    patched, evidence = patch_store(blob, certificate, profile['managedSigner'], profile['managedLoaderIntegrity'], original_loader, routed_loader, profile['managedSignerHashes'], profile['outputPackage'])
     patched_path = work / 'managed-store.so'
     patched_path.write_bytes(patched)
     evidence.update(inputSha256=profile['inputSha256'], path=str(patched_path), sha256=digest(patched))

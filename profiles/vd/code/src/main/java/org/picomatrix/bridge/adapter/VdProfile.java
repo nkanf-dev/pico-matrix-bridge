@@ -31,7 +31,7 @@ public final class VdProfile implements ApplicationProfile {
             JSONObject nativeRule=metadata.getJSONObject("libraries").getJSONObject(loaderEntry);
             Portable.require(Portable.sha(loader).equals(nativeRule.getString("sha256")),"VD loader differs");
             byte[] routed=ApkRewriter.route(loader,nativeRule.getInt("replacements"),target);
-            byte[] store=IntegrityRecipe.store(AdapterEngine.entry(apk,storeEntry,32*1024*1024),storeRule,certificate,routed);
+            byte[] store=IntegrityRecipe.store(AdapterEngine.entry(apk,storeEntry,32*1024*1024),storeRule,certificate,routed,target);
             byte[] aot=IntegrityRecipe.aot(AdapterEngine.entry(apk,aotEntry,16*1024*1024),aotRule,certificate);
             Map<String,byte[]> replacements=new LinkedHashMap<>();replacements.put(storeEntry,store);replacements.put(aotEntry,aot);
             return Collections.unmodifiableMap(replacements);

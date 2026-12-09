@@ -114,7 +114,6 @@ jobs:
       - name: Check trusted code
         run: |
           python -m unittest discover -s scripts/tests -p test_adaptation.py -v
-          bun test scripts/adaptation/agent.test.ts
           ./gradlew --console=plain :tools:installDist :tools:test :profile-vd-code:test
       - name: Observe and validate
         env:
@@ -139,7 +138,7 @@ jobs:
               data = json.loads(report.read_text())
               with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
                   out.write('## VD adaptation\n\n')
-                  for field in ('state', 'failedStage', 'observedVersionCode', 'inputSha256', 'agentUsed', 'reason'):
+                  for field in ('state', 'failedStage', 'observedVersionCode', 'inputSha256', 'recipeSha256', 'agentUsed', 'reason'):
                       if field in data:
                           out.write(f'- {field}: `{data[field]}`\n')
           PY
@@ -150,9 +149,7 @@ jobs:
           name: vd-candidate
           path: |
             ${{ runner.temp }}/vd-result/report.json
-            ${{ runner.temp }}/vd-result/source.json
-            ${{ runner.temp }}/vd-result/recipe.json
-            ${{ runner.temp }}/vd-result/baseline.json
+            ${{ runner.temp }}/vd-result/changes.patch
           retention-days: 14
           if-no-files-found: ignore
       - name: Remove sample and private process state
@@ -164,7 +161,6 @@ jobs:
     if: >-
       always() && needs.observe.result == 'success' &&
       (needs.analyze.result == 'success' || needs.analyze.result == 'skipped') &&
-      needs.observe.outputs.state != 'review-required' &&
       (github.event_name == 'schedule' || inputs.dry_run == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 5

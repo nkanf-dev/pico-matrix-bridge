@@ -21,7 +21,7 @@ import reference as source
 
 def method(pe, rule):
     rows = [m.row for t in pe.net.mdtables.TypeDef
-            if f'{t.TypeNamespace}.{t.TypeName}' == rule['type']
+            if source.full_type_name(t) == rule['type']
             for m in t.MethodList if str(m.row.Name) == rule['method']]
     source.checked(len(rows) == 1, 'Ambiguous metadata method')
     return rows[0], CilMethodBody(CilMethodBodyReaderBytes(pe.get_data(rows[0].Rva)))
@@ -73,6 +73,16 @@ def compile_recipe(apk, profile):
                 old=bytes.fromhex(patch['expectedHex']); size,prefix=source.unpack_int(old,0)
                 certificate=bytes.fromhex(old[prefix:prefix+size-1].decode('utf-16le'))
                 patches=[patch]
+                if rule.get('packageLengthChecks'):
+                    pe = dnfile.dnPE(data=image)
+                    for check in rule['packageLengthChecks']:
+                        row, body = method(pe, check)
+                        matches = source.find_package_length_operands(pe, body, check['expectedLength'])
+                        source.checked(len(matches) == check['count'], 'Package length operand changed')
+                        for instruction, kind, opcode, width in matches:
+                            at = pe.get_offset_from_rva(row.Rva) + instruction.offset + 1
+                            patches.append(dict(offset=at, expectedHex=image[at:at+width].hex(), kind=kind,
+                                                opcodeOffset=at-1, opcode=opcode))
             elif key == 'managedLoaderIntegrity':
                 patches=[string_patch(image,rule,lambda value:value==rule['expectedMd5Base64'],'loaderMd5')]
             else:
@@ -91,7 +101,7 @@ def compile_recipe(apk, profile):
         routed=source.route_loader(loader,profile['libraries'][loader_rule['library']],profile['outputPackage'])
         # Run the original structural validator over all method calls, operands,
         # metadata identities, store extents and exception tables before export.
-        source.patch_store(blob,certificate,profile['managedSigner'],loader_rule,loader,routed,profile['managedSignerHashes'])
+        source.patch_store(blob,certificate,profile['managedSigner'],loader_rule,loader,routed,profile['managedSignerHashes'],profile['outputPackage'])
         aot_rule=profile['aotSignerHashes'];aot=original.read(aot_rule['entry'])
         source.patch_aot_signer_hashes(aot,certificate,aot_rule)
         text=ELFFile(io.BytesIO(aot)).get_section_by_name('.text'); comparisons=[]

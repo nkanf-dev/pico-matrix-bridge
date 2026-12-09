@@ -19,11 +19,8 @@ public final class ProvisioningProvider extends ContentProvider {
         JSONObject config=EmbeddedRuntime.config(getContext());PackageManager pm=getContext().getPackageManager();
         String host=config.getString("provisionerPackage");String[] names=pm.getPackagesForUid(uid);
         if(names==null || names.length!=1 || !host.equals(names[0])) throw new SecurityException("Unknown installer");
-        android.content.pm.Signature[] signers=pm.getPackageInfo(host,PackageManager.GET_SIGNING_CERTIFICATES).signingInfo.getApkContentsSigners();
-        if(signers.length!=1) throw new SecurityException("Ambiguous installer signer");
-        byte[] digest=MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray());StringBuilder hex=new StringBuilder();
-        for(byte b:digest) hex.append(String.format(Locale.ROOT,"%02x",b&255));
-        if(!hex.toString().equals(config.getString("provisionerSignerSha256"))) throw new SecurityException("Installer signer mismatch");
+        if(!EmbeddedRuntime.verifyHost(getContext(),host,config.getString("provisionerSignerSha256")))
+            throw new SecurityException("Installer signer mismatch");
     }
     @Override public synchronized Bundle call(String method,String arg,Bundle extras) {
         int caller=Binder.getCallingUid();
@@ -31,6 +28,10 @@ public final class ProvisioningProvider extends ContentProvider {
         long identity=Binder.clearCallingIdentity();
         try {
             Bundle reply=new Bundle();
+            if("ready".equals(method)) {
+                reply.putBoolean("ready",EmbeddedRuntime.ready(getContext()));
+                return reply;
+            }
             if("begin".equals(method)) {
                 byte[] nonce=new byte[32];new SecureRandom().nextBytes(nonce);
                 challenge=Base64.getEncoder().encodeToString(nonce);owner=caller;deadline=SystemClock.elapsedRealtime()+60000;
@@ -42,10 +43,18 @@ public final class ProvisioningProvider extends ContentProvider {
             challenge=null;
             String grant=extras.getString("grant","");if(grant.length()>128*1024) throw new SecurityException("Grant too large");
             EmbeddedRuntime.provision(getContext(),grant);
+            if(!EmbeddedRuntime.ready(getContext())) {
+                android.util.Log.w("MatrixBridge","provisioned grant did not verify as ready");
+                throw new IllegalStateException("Provisioned grant did not verify");
+            }
             getContext().getContentResolver().notifyChange(Uri.parse("content://"+getContext().getPackageName()+".matrix.provision"),null);
+            android.util.Log.i("MatrixBridge","provision accepted and verified");
             reply.putBoolean("accepted",true);return reply;
         } catch(SecurityException e) { throw e; }
-        catch(Exception e) { throw new IllegalStateException("Cannot provision application grant"); }
+        catch(Exception e) {
+            android.util.Log.w("MatrixBridge","provision call failed: "+e.getClass().getSimpleName());
+            throw new IllegalStateException("Cannot provision application grant");
+        }
         finally { Binder.restoreCallingIdentity(identity); }
     }
     @Override public Cursor query(Uri u,String[] p,String s,String[] a,String o) { throw new UnsupportedOperationException(); }

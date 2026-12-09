@@ -40,6 +40,19 @@ public final class GrantProvisioner {
                 Bundle reply=provider.call("provision",null,args);
                 if(reply==null || !reply.getBoolean("accepted")) throw new IllegalStateException("Account handoff failed");
             }
+            Bundle ready=provider.call("ready",null,null);
+            if(ready==null || !ready.getBoolean("ready")) throw new IllegalStateException("Application grant verification failed");
+        }
+    }
+    public static boolean hasGrant(Context context,String packageName,String expectedSignerSha256) throws Exception {
+        if(expectedSignerSha256==null || !expectedSignerSha256.matches("[a-fA-F0-9]{64}"))
+            throw new IllegalArgumentException("Invalid expected application signer");
+        verifyReceiver(context,packageName,expectedSignerSha256.toLowerCase(Locale.ROOT));
+        Uri uri=Uri.parse("content://"+packageName+".matrix.provision");
+        try(ContentProviderClient provider=context.getContentResolver().acquireUnstableContentProviderClient(uri)) {
+            if(provider==null) return false;
+            Bundle ready=provider.call("ready",null,null);
+            return ready!=null && ready.getBoolean("ready");
         }
     }
     private static void verifyReceiver(Context context,String packageName,String expected) throws Exception {

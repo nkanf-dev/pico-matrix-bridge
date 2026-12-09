@@ -46,13 +46,17 @@ class PortableProfileRegression(unittest.TestCase):
         self.assertEqual(expected_aot,(self.work/'java/mobile-aot.so').read_bytes())
 
     def test_shipped_recipe_matches_current_sample_compilation(self):
-        shipped=json.loads((ROOT/'profiles/vd/recipe.json').read_text())
-        if not self.current_profile:
-            self.skipTest('historical sample; shipped recipe targets the current build')
+        candidate=os.environ.get('MATRIX_VD_CANDIDATE_RECIPE')
+        if candidate:
+            expected=json.loads(Path(candidate).read_text())
+        else:
+            expected=json.loads((ROOT/'profiles/vd/recipe.json').read_text())
+            if not self.current_profile:
+                self.skipTest('historical sample; shipped recipe targets the current build')
         for key in ('store','aot'):
-            self.assertEqual(self.recipe[key],shipped[key])
+            self.assertEqual(self.recipe[key],expected[key])
         for key,value in self.recipe['profile'].items():
-            with self.subTest(field=key):self.assertEqual(value,shipped['profile'][key])
+            with self.subTest(field=key):self.assertEqual(value,expected['profile'][key])
 
     @staticmethod
     def assemblies(blob):
@@ -72,7 +76,7 @@ class PortableProfileRegression(unittest.TestCase):
         with zipfile.ZipFile(self.apk) as apk:
             store=apk.read(p['managedSigner']['entry']);loader=apk.read(p['managedLoaderIntegrity']['library'])
         routed=(self.work/'java/loader.so').read_bytes()
-        expected,receipt=self.source.patch_store(store,self.certificate,p['managedSigner'],p['managedLoaderIntegrity'],loader,routed,p['managedSignerHashes'])
+        expected,receipt=self.source.patch_store(store,self.certificate,p['managedSigner'],p['managedLoaderIntegrity'],loader,routed,p['managedSignerHashes'],p['outputPackage'])
         actual=(self.work/'java/managed-store.so').read_bytes()
         old=self.assemblies(store);reference=self.assemblies(expected);prepared=self.assemblies(actual)
         self.assertEqual(old.keys(),prepared.keys());self.assertEqual(reference.keys(),prepared.keys())

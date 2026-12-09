@@ -59,7 +59,7 @@ class IntegrityRegression(unittest.TestCase):
     def test_both_patches_preserve_code_and_all_unrelated_assemblies(self):
         cert = (self.research/'adapted-signer.der').read_bytes()
         result, receipt = adapter.patch_store(self.store, cert, self.profile['managedSigner'], self.rule,
-                                             self.loader, self.routed, self.profile['managedSignerHashes'])
+                                             self.loader, self.routed, self.profile['managedSignerHashes'], self.profile['outputPackage'])
         import io, struct
         from elftools.elf.elffile import ELFFile
         payload = ELFFile(io.BytesIO(self.store)).get_section_by_name('payload').data()
@@ -70,7 +70,7 @@ class IntegrityRegression(unittest.TestCase):
         self.assertEqual({p['assembly'] for p in receipt['patches']},
                          {'Pico.Platform.dll', 'VirtualDesktop.Android.dll', 'VirtualDesktop.Mobile.dll'})
         again, _ = adapter.patch_store(self.store, cert, self.profile['managedSigner'], self.rule,
-                                      self.loader, self.routed, self.profile['managedSignerHashes'])
+                                      self.loader, self.routed, self.profile['managedSignerHashes'], self.profile['outputPackage'])
         self.assertEqual(result, again)
 
     def test_all_delayed_signer_checks_use_actual_certificate_hashes(self):

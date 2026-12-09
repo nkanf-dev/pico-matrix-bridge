@@ -46,7 +46,7 @@ public final class Main {
                 JSONObject loaderRule=profile.getJSONObject("managedLoaderIntegrity"),storeRule=recipe.getJSONObject("store"),aotRule=recipe.getJSONObject("aot");
                 byte[] loader;try(InputStream in=zip.getInputStream(zip.getEntry(loaderRule.getString("library")))){loader=bounded(in,16*1024*1024);}
                 byte[] routed=ResearchAdapter.route(loader,1,profile.getString("outputPackage"));Files.write(out.resolve("loader.so"),routed);
-                try(InputStream in=zip.getInputStream(zip.getEntry(storeRule.getString("entry")))){Files.write(out.resolve("managed-store.so"),IntegrityRecipe.store(bounded(in,32*1024*1024),storeRule,cert,routed));}
+                try(InputStream in=zip.getInputStream(zip.getEntry(storeRule.getString("entry")))){Files.write(out.resolve("managed-store.so"),IntegrityRecipe.store(bounded(in,32*1024*1024),storeRule,cert,routed,profile.getString("outputPackage")));}
                 try(InputStream in=zip.getInputStream(zip.getEntry(aotRule.getString("entry")))){Files.write(out.resolve("mobile-aot.so"),IntegrityRecipe.aot(bounded(in,16*1024*1024),aotRule,cert));}
             }
             System.out.println(new JSONObject().put("output",out.toString()));return;

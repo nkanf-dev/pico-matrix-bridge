@@ -53,6 +53,13 @@ def main():
         profile['profileVersionCode'] != version or profile['profileKey'] != args.key or
         profile['packageMatcher'] != definition['packageMatcher'] or profile['priority'] != definition['priority']):
         raise ValueError('Profile recipe does not match package or manifest')
+    canonical = json.loads(json.dumps(recipe))
+    for key in ('profileApi', 'entryClass', 'profileVersionUtc', 'profileVersionCode'):
+        canonical.pop(key, None)
+    if isinstance(canonical.get('profile'), dict):
+        for key in ('profileKey', 'packageMatcher', 'priority', 'profileVersionCode'):
+            canonical['profile'].pop(key, None)
+    recipe_digest = hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     stamp = built_at.strftime('%Y%m%dT%H%M%SZ')
     tag = f'{args.key}-profile-{stamp}'
     digest = hashlib.sha256(apk.read_bytes()).hexdigest()
@@ -66,10 +73,11 @@ def main():
         f'Priority: `{definition["priority"]}`  \n'
         f'Source commit: `{source}`  \n'
         f'Input APK SHA-256: `{profile.get("inputSha256", "not-pinned")}`  \n'
+        f'Recipe SHA-256: `{recipe_digest}`  \n'
         f'APK SHA-256: `{digest}`\n')
     (output / 'receipt.json').write_text(json.dumps({
         'tag': tag, 'key': args.key, 'versionCode': version, 'versionName': iso,
-        'sha256': digest, 'signerSha256': certificate_sha256(), 'sourceCommit': source,
+        'sha256': digest, 'recipeSha256': recipe_digest, 'signerSha256': certificate_sha256(), 'sourceCommit': source,
     }, sort_keys=True, indent=2) + '\n')
     github_output = os.environ.get('GITHUB_OUTPUT')
     if github_output:

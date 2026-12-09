@@ -57,6 +57,25 @@ public class IntegrityRecipeTest {
         assertThrows(IllegalArgumentException.class,()->IntegrityRecipe.assembly(image,rule,new byte[]{1,2},new byte[0]));
         byte[] result=IntegrityRecipe.assembly(image,rule,new byte[]{0x12},new byte[0]);assertArrayEquals(IntegrityRecipe.userString("12"),result);
     }
+    @Test public void packageLengthOperandsUpdateToActualTargetPackageLength() throws Exception {
+        byte[] image={0x00,0x1f,22,(byte)0xfe,0x01};
+        JSONObject patch=new JSONObject().put("offset",2).put("expectedHex","16")
+            .put("kind","packageLength8").put("opcodeOffset",1).put("opcode",0x1f);
+        JSONObject rule=new JSONObject().put("sha256",Portable.sha(image)).put("patches",new JSONArray().put(patch));
+        byte[] result=IntegrityRecipe.assembly(image,rule,new byte[]{1},new byte[0],"org.picomatrix.bridge.vd");
+        assertArrayEquals(new byte[]{0x00,0x1f,24,(byte)0xfe,0x01},result);
+        assertThrows(IllegalArgumentException.class,()->IntegrityRecipe.assembly(image,rule,new byte[]{1},new byte[0],null));
+        assertThrows(IllegalArgumentException.class,()->IntegrityRecipe.assembly(image,rule,new byte[]{1},new byte[0],"a".repeat(128)));
+        image[1]=0x20;rule.put("sha256",Portable.sha(image));
+        assertThrows(IllegalArgumentException.class,()->IntegrityRecipe.assembly(image,rule,new byte[]{1},new byte[0],"org.picomatrix.bridge.vd"));
+
+        byte[] wide={0x20,22,0,0,0,(byte)0xfe,0x01};
+        JSONObject widePatch=new JSONObject().put("offset",1).put("expectedHex","16000000")
+            .put("kind","packageLength32").put("opcodeOffset",0).put("opcode",0x20);
+        JSONObject wideRule=new JSONObject().put("sha256",Portable.sha(wide)).put("patches",new JSONArray().put(widePatch));
+        byte[] wideResult=IntegrityRecipe.assembly(wide,wideRule,new byte[]{1},new byte[0],"org.picomatrix.bridge.vd");
+        assertEquals(24,ByteBuffer.wrap(wideResult).order(ByteOrder.LITTLE_ENDIAN).getInt(1));
+    }
     @Test public void javaAndX509HashAlgorithmsRemainDistinct() throws Exception {
         byte[] cert="certificate".getBytes(StandardCharsets.UTF_8);
         assertEquals(Arrays.hashCode(cert),IntegrityRecipe.signerHash(cert,"java"));

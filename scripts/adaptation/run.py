@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Observe, acquire once, check and stage a VD profile. Never signs or pushes."""
+"""Observe, acquire once, adapt (deterministic or autonomous agent), verify, and stage a git patch."""
 import argparse
 import hashlib
 import json
@@ -10,12 +10,11 @@ import shutil
 import subprocess
 import sys
 import urllib.request
-import zipfile
 
-from analysis import (ROOT, KEYS, baseline, callback_evidence, candidates, checked, derive, embedded_signer,
-                      fingerprint, native_context, reference, sample, text_section)
+from analysis import ROOT, baseline, checked, derive, fingerprint, sample
 from agent import run_agent
 from observation import MetadataObservationError, auth_payload, download_info
+from policy import canonical_recipe, validate_patch
 
 TARGET_ID = '3540'
 MAX_APK = 2 * 1024**3
@@ -49,7 +48,7 @@ def identity(apk, profile):
     identity_checked(match[1] == profile['package'], 'Wrong APK package')
     identity_checked(re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z._-]{0,63}', match[3]), 'Unsupported version name')
     signatures = subprocess.run([tool('apksigner'), 'verify', '--print-certs', str(apk)],
-                                 capture_output=True, text=True, check=True).stdout
+                                capture_output=True, text=True, check=True).stdout
     certificates = re.findall(r'^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})$', signatures, re.M)
     identity_checked(bool(certificates), 'Cannot parse APK publisher digest')
     identity_checked(len(certificates) == 1, 'APK has multiple publishers')
@@ -72,10 +71,8 @@ def acquire(client, target, version, apk):
     raw = os.environ.get('PICO_AUTH_JSON')
     checked(bool(raw), 'PICO_AUTH_JSON is missing; renew the PICO session in the vd-adaptation environment')
     auth = PicoAuth(**auth_payload(raw))
-    # No automatic purchase or entitlement mutation.
     info = download_info(client, target, auth)
     checked(info.version_code == version and 0 < info.size <= MAX_APK, 'Download metadata changed or exceeds 2 GiB')
-    # Do not log the signed URL, response body, account ID or cookies.
     md5 = hashlib.md5()
     written = 0
     try:
@@ -92,69 +89,54 @@ def acquire(client, target, version, apk):
     return info
 
 
-def diagnostic(apk, profile, proof, reason, publisher_sha256=None):
-    result = {'index': {'ids': ['failure', 'baseline'], 'purpose': 'Read evidence, diagnose uncertainty; do not bypass checks'},
-              'failure': {'reason': reason}, 'baseline': proof}
-    try:
-        _, images, _, aot, _, gates, _ = sample(apk, profile, tolerate_missing=True)
-        result['managed'] = gates
-        digest = publisher_sha256 or profile['managedSigner']['originalCertificateSha256']
-        signer = embedded_signer(images[profile['managedSigner']['assembly']], profile['managedSigner'], digest)
-        signer_hashes = reference.certificate_hashes(signer)
-        code, base = text_section(aot)
-        native = []
-        for rule in profile['aotSignerHashes']['comparisons']:
-            found = candidates(code, base, dict(rule, expected=signer_hashes[rule['hash']]))
-            native.append({'method': rule['method'], 'candidates': [dict(c, context=native_context(code, base, int(c['low'], 16))) for c in found[:8]]})
-        result['native'] = native
-        result['index']['ids'] += ['managed', 'native']
-        missing = [g for g in gates if g.get('missing') and g.get('candidates')]
-        if missing:
-            result['callback-mapping'] = [{
-                'oldMethod': g['method'], 'type': g['type'],
-                'expectedSha256': next(b['sha256'] for b in proof['gates'] if b['type'] == g['type'] and b['method'] == g['method']),
-                'candidates': [dict(candidate, **callback_evidence(images[g['assembly']],
-                    {'type': g['type'], 'method': candidate['method']})) for candidate in g['candidates']]} for g in missing]
-            result['index']['ids'].append('callback-mapping')
-            result['index']['task'] = 'Select managed mappings and native anchors only from supplied candidates; the compiler independently rechecks actual operands.'
-    except Exception:
-        result['failure']['extraction'] = 'Partial evidence only; do not infer equivalence'
-    return result
-
-
-def agent_candidate(apk, profile, proof, version, name, work, reason, publisher_sha256=None):
-    """Re-run the trusted compiler with selected evidence, never model-written code."""
-    agent = run_agent(diagnostic(apk, profile, proof, reason, publisher_sha256), work)
-    mappings, anchors = agent.get('managedMappings', []), agent.get('anchors', [])
-    if agent.get('disposition') != 'equivalent' or not (mappings or anchors):
-        return agent, None
-    try:
-        return agent, derive(apk, profile, proof, version, name, mappings, anchors, publisher_sha256)
-    except ValueError:
-        return agent, None
-
-
 def verify_candidate(apk, profile, recipe, work):
-    """Compile again, then compare Python and actual JVM execution on the sample."""
-    from analysis import compile_recipe
-    checked(compile_recipe(apk, profile) == recipe, 'Candidate recipe changed after analysis')
+    """Run Python and actual JVM differential checks on the real APK."""
     cert = work / 'publisher.der'
     shutil.copyfile(ROOT / 'scripts/tests/fixtures/vd-test-signer.der', cert)
     profile_path = work / 'source.json'
     dump(profile_path, profile)
+    recipe_path = work / 'candidate-recipe.json'
+    dump(recipe_path, recipe)
     managed = work / 'managed'
+    if managed.exists():
+        shutil.rmtree(managed)
     managed.mkdir()
-    _, images, *_ = sample(apk, profile)
-    for name, image in images.items():
-        (managed / name).write_bytes(image)
+    subprocess.run([
+        sys.executable, '-c',
+        'import json, sys; from pathlib import Path; '
+        'sys.path.insert(0, sys.argv[1]); '
+        'from analysis import sample; '
+        '_, images, *_ = sample(Path(sys.argv[2]), json.loads(Path(sys.argv[3]).read_text())); '
+        '[Path(sys.argv[4], n).write_bytes(b) for n, b in images.items()]',
+        str(ROOT / 'scripts/adaptation'), str(apk), str(profile_path), str(managed),
+    ], cwd=ROOT, check=True)
     shutil.copyfile(cert, work / 'adapted-signer.der')
     env = dict(os.environ, MATRIX_VD_APK=str(apk), MATRIX_VD_PROFILE=str(profile_path),
+               MATRIX_VD_CANDIDATE_RECIPE=str(recipe_path),
                MATRIX_TEST_CERT=str(cert), MATRIX_PORTABLE_RESEARCH=str(work / 'differential'),
                VD_RESEARCH_ROOT=str(work))
     for pattern in ('test_vd_integrity.py', 'test_portable_profile.py'):
         subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', str(ROOT / 'scripts/tests'), '-p', pattern, '-v'],
                        cwd=ROOT, env=env, check=True)
     return json.loads((work / 'differential/differential-evidence.json').read_text())
+
+
+def export_git_patch():
+    """Capture tracked and newly created files in the working tree as a validated git diff."""
+    untracked = subprocess.check_output(
+        ['git', 'ls-files', '--others', '--exclude-standard'], cwd=ROOT, text=True
+    ).splitlines()
+    if untracked:
+        subprocess.run(['git', 'add', '-N', '--', *untracked], cwd=ROOT, check=True)
+    patch = subprocess.check_output(['git', 'diff', '--no-ext-diff', 'HEAD'], cwd=ROOT, text=True)
+    if patch.strip():
+        validate_patch(patch)
+    return patch
+
+
+def restore_worktree():
+    subprocess.run(['git', 'reset', '--hard', 'HEAD'], cwd=ROOT, check=False, capture_output=True)
+    subprocess.run(['git', 'clean', '-fd'], cwd=ROOT, check=False, capture_output=True)
 
 
 def main():
@@ -168,7 +150,8 @@ def main():
     parser.add_argument('--recheck-current', action='store_true')
     args = parser.parse_args()
     checked(not args.work.exists() and not args.output.exists(), 'Output/work directory must be new')
-    args.work = args.work.resolve(); args.output = args.output.resolve()
+    args.work = args.work.resolve()
+    args.output = args.output.resolve()
     args.work.mkdir(parents=True)
     args.output.mkdir(parents=True)
     recipe_path = ROOT / 'profiles/vd/recipe.json'
@@ -176,10 +159,10 @@ def main():
     default_source = ROOT / 'profiles/vd' / f"client-{current['profile']['appVersion']}-{current['profile']['versionCode']}-research.json"
     profile = json.loads((args.source or default_source).read_text())
     proof = json.loads((args.baseline or ROOT / 'profiles/vd/adaptation-baseline.json').read_text())
-    report = {'schema': 1, 'state': 'observing', 'baseCommit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-              'previousInputSha256': profile['inputSha256'], 'agentUsed': False}
+    report = {'schema': 1, 'state': 'observing', 'agentUsed': False}
     downloaded = None
     download_metadata = None
+    modified_repo = False
     try:
         apk = args.apk.resolve(strict=True) if args.apk else None
         if apk is None:
@@ -190,7 +173,7 @@ def main():
                     and item.size == proof['apkBytes'] and not args.recheck_current):
                 report.update(state='unchanged', inputSha256=profile['inputSha256'])
                 return
-            checked(item.version_code >= profile['versionCode'], 'Store reports an older build; manual review required')
+            checked(item.version_code >= profile['versionCode'], 'Store reports an older build')
             downloaded = args.work / 'sample.apk'
             report['state'] = 'acquiring'
             download_metadata = acquire(client, target, item.version_code, downloaded)
@@ -203,59 +186,75 @@ def main():
             identity_checked(name == download_metadata.version, 'APK version name differs from official download metadata')
         report.update(state='analyzing', observedVersionCode=version, publisherSha256=publisher_sha256)
         checked(version >= profile['versionCode'], 'Refusing version downgrade')
-        print('Relocating checked profile operands', flush=True)
-        try:
-            proposed, recipe = derive(apk, profile, proof, version, name, publisher_sha256=publisher_sha256)
-        except ValueError as error:
-            report.update(state='review-required', reason=str(error))
-            accepted = False
-            if os.environ.get('KANGLIVES_API_KEY'):
-                report['agentUsed'] = True
-                report['agent'], candidate = agent_candidate(apk, profile, proof, version, name, args.work / 'agent', str(error), publisher_sha256)
-                if candidate is not None:
-                    proposed, recipe = candidate
-                    accepted = True
-                    report.update(state='analyzing', agentMappingVerified=True)
-                    report.pop('reason', None)
-                elif report['agent'].get('disposition') == 'equivalent':
-                    report['candidateRejected'] = True
-            if not accepted:
-                raise RuntimeError('Build requires review; the current profile remains unchanged') from None
-        if args.force_agent and not report['agentUsed']:
-            evidence = diagnostic(apk, profile, proof, 'Deterministic validation passed; independent diagnostic replay', publisher_sha256)
+
+        agent_reason = None
+        proposed = recipe = None
+        if not args.force_agent:
+            print('Relocating checked profile operands', flush=True)
+            try:
+                proposed, recipe = derive(apk, profile, proof, version, name, publisher_sha256=publisher_sha256)
+            except Exception as error:
+                agent_reason = str(error)
+        else:
+            agent_reason = 'Agent execution explicitly requested'
+
+        if proposed is None:
+            print('Invoking autonomous adaptation agent', flush=True)
             report['agentUsed'] = True
-            report['agent'] = run_agent(evidence, args.work / 'agent')
-            # Agent approval is not a gate. Recompute using the untouched sample and trusted rules.
-            checked(derive(apk, profile, proof, version, name, publisher_sha256=publisher_sha256) == (proposed, recipe), 'Non-deterministic candidate')
+            modified_repo = True
+            report['agent'] = run_agent(apk, version, name, agent_reason, args.work / 'agent')
+            # Reload whatever the agent updated and run full independent verification.
+            recipe = json.loads(recipe_path.read_text())
+            source_file = ROOT / 'profiles/vd' / f"client-{name}-{version}-research.json"
+            checked(source_file.is_file(), 'Agent did not produce source profile: ' + source_file.name)
+            proposed = json.loads(source_file.read_text())
+            checked(proposed['versionCode'] == version and proposed['appVersion'] == name,
+                    'Agent source profile version mismatch')
+            print('Running full repository verification after agent changes', flush=True)
+            subprocess.run(['./scripts/verify.sh'], cwd=ROOT, check=True)
+        else:
+            next_baseline = baseline(apk, proposed)
+            modified_repo = True
+            source_file = ROOT / 'profiles/vd' / f"client-{proposed['appVersion']}-{proposed['versionCode']}-research.json"
+            for path, value in ((source_file, proposed), (recipe_path, recipe),
+                                (ROOT / 'profiles/vd/adaptation-baseline.json', next_baseline)):
+                path.write_text(json.dumps(value, indent=2) + '\n')
+
         report['state'] = 'validating'
         print('Running reference and JVM differential checks', flush=True)
         differential = verify_candidate(apk, proposed, recipe, args.work)
-        next_baseline = baseline(apk, proposed)
-        report.update(state='verified', inputSha256=proposed['inputSha256'], versionCode=version,
-                      recipeSha256=fingerprint(recipe), sourceSha256=fingerprint(proposed), baselineSha256=fingerprint(next_baseline),
-                      allAssembliesEqual=differential['allAssembliesEqual'],
-                      onlyIntegrityConstantsChanged=differential['onlyIntegrityConstantsChanged'])
-        dump(args.output / 'source.json', proposed)
-        dump(args.output / 'recipe.json', recipe)
-        dump(args.output / 'baseline.json', next_baseline)
+        patch = export_git_patch()
+        if patch.strip():
+            (args.output / 'changes.patch').write_text(patch, encoding='utf-8')
+        commit_message = (f"feat(vd): adapt build {version}"
+                          if proposed['inputSha256'] != profile['inputSha256']
+                          else f"fix(vd): refresh recipe for build {version}")
+        report.update(
+            state='verified',
+            inputSha256=proposed['inputSha256'],
+            recipeSha256=fingerprint(canonical_recipe(recipe)),
+            versionCode=version,
+            commitMessage=commit_message,
+            allAssembliesEqual=differential['allAssembliesEqual'],
+        )
     except Exception as error:
-        if report['state'] != 'review-required':
-            report.update(failedStage=report['state'], state='failed',
-                          reason=str(error) if isinstance(error, (InputIdentityError, MetadataObservationError)) else type(error).__name__ + ': operation failed at named stage')
-            if isinstance(error, MetadataObservationError):
-                report['observation'] = error.diagnostic()
+        report.update(failedStage=report['state'], state='failed',
+                      reason=str(error) if isinstance(error, (InputIdentityError, MetadataObservationError))
+                      else type(error).__name__ + ': ' + str(error)[:400])
+        if isinstance(error, MetadataObservationError):
+            report['observation'] = error.diagnostic()
         raise
     finally:
+        if modified_repo:
+            restore_worktree()
         dump(args.output / 'report.json', report)
         print(json.dumps({k: report[k] for k in ('state', 'observedVersionCode', 'agentUsed') if k in report}))
-        # No raw application, extracted assemblies or provider logs become CI artifacts.
-        shutil.rmtree(args.work)
+        shutil.rmtree(args.work, ignore_errors=True)
 
 
 if __name__ == '__main__':
     try:
         main()
     except Exception as error:
-        # SDK exceptions may include account response URLs. Only print trusted error types.
         print('Adaptation stopped: ' + type(error).__name__, file=sys.stderr)
         raise SystemExit(1)

@@ -13,6 +13,18 @@ import org.json.*;
 public final class EmbeddedRuntime {
     private static ClassLoader loader;
     private static JSONObject config;
+    static boolean verifyHost(Context context,String host,String expectedSignerSha256) {
+        if(host==null || host.isEmpty() || expectedSignerSha256==null) return false;
+        try {
+            android.content.pm.PackageManager pm=context.getPackageManager();
+            android.content.pm.Signature[] signers=pm.getPackageInfo(host,android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo.getApkContentsSigners();
+            if(signers==null || signers.length!=1) return false;
+            byte[] digest=MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray());
+            StringBuilder hex=new StringBuilder();
+            for(byte b:digest) hex.append(String.format(Locale.ROOT,"%02x",b&255));
+            return hex.toString().equalsIgnoreCase(expectedSignerSha256);
+        } catch(Exception ignored) { return false; }
+    }
     public static synchronized JSONObject config(Context context) throws Exception {
         if(config==null) {
             try(InputStream in=context.getAssets().open("matrix-embedded.json")) {

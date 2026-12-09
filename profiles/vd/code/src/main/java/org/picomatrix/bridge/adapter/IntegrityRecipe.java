@@ -27,6 +27,9 @@ public final class IntegrityRecipe {
         System.arraycopy(content,0,result,prefix,content.length);return result;
     }
     public static byte[] assembly(byte[] original,JSONObject rule,byte[] certificate,byte[] routedLoader) throws Exception {
+        return assembly(original,rule,certificate,routedLoader,null);
+    }
+    public static byte[] assembly(byte[] original,JSONObject rule,byte[] certificate,byte[] routedLoader,String targetPackage) throws Exception {
         Portable.require(Portable.sha(original).equals(rule.getString("sha256")),"Managed assembly hash changed");
         byte[] result=original.clone();BitSet touched=new BitSet(original.length);JSONArray patches=rule.getJSONArray("patches");
         for(int n=0;n<patches.length();n++) {
@@ -36,14 +39,24 @@ public final class IntegrityRecipe {
             String kind=patch.getString("kind");byte[] replacement;
             if(kind.equals("certificate"))replacement=userString(Portable.hex(certificate));
             else if(kind.equals("loaderMd5"))replacement=userString(Base64.getEncoder().encodeToString(MessageDigest.getInstance("MD5").digest(routedLoader)));
-            else {
+            else if(kind.equals("packageLength8")||kind.equals("packageLength32")) {
+                boolean shortForm=kind.equals("packageLength8");
+                Portable.require(expected.length==(shortForm?1:4),"Package length operand size changed");
+                Portable.require(targetPackage!=null&&!targetPackage.isEmpty()&&(!shortForm||targetPackage.length()<=127),"Invalid target package length");
+                int opcode=patch.getInt("opcodeOffset");bounds(original,opcode,1);
+                int expectedOpcode=shortForm?0x1f:0x20;
+                Portable.require((original[opcode]&255)==patch.getInt("opcode")&&patch.getInt("opcode")==expectedOpcode,"Package length opcode changed");
+                replacement=shortForm?new byte[]{(byte)targetPackage.length()}
+                    :ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(targetPackage.length()).array();
+            } else {
                 Portable.require(kind.equals("hash32")&&expected.length==4,"Unknown integrity operand");
                 int opcode=patch.getInt("opcodeOffset");bounds(original,opcode,1);
                 Portable.require((original[opcode]&255)==patch.getInt("opcode"),"Signer comparison opcode changed");
                 replacement=ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(signerHash(certificate,patch.getString("hash"))-patch.getInt("subtract")).array();
             }
             Portable.require(replacement.length<=expected.length,"Actual signer certificate exceeds checked metadata slot");
-            if(kind.equals("loaderMd5"))Portable.require(replacement.length==expected.length,"Loader hash length changed");
+            if(kind.equals("loaderMd5")||kind.equals("packageLength8")||kind.equals("packageLength32"))
+                Portable.require(replacement.length==expected.length,"Fixed integrity operand length changed");
             Arrays.fill(result,at,at+expected.length,(byte)0);System.arraycopy(replacement,0,result,at,replacement.length);
         }
         return result;
@@ -68,6 +81,9 @@ public final class IntegrityRecipe {
         return result;
     }
     public static byte[] store(byte[] original,JSONObject rule,byte[] certificate,byte[] routedLoader) throws Exception {
+        return store(original,rule,certificate,routedLoader,null);
+    }
+    public static byte[] store(byte[] original,JSONObject rule,byte[] certificate,byte[] routedLoader,String targetPackage) throws Exception {
         Portable.require(Portable.sha(original).equals(rule.getString("sha256")),"Managed store hash changed");
         int base=rule.getInt("payloadOffset"),size=rule.getInt("payloadSize"),table=rule.getInt("sectionTableOffset");
         bounds(original,base,size);Portable.require(table>=base+size&&i32(original,0)==0x464c457f,"Unsupported ELF store");
@@ -82,7 +98,7 @@ public final class IntegrityRecipe {
             Portable.require(i32(original,base+start)==0x5a4c4158&&i32(original,base+start+8)==uncompressed&&uncompressed>0&&uncompressed<16*1024*1024,"Compression header changed");
             byte[] assembly=lz4.safeDecompressor().decompress(original,base+start+12,length-12,uncompressed);
             Portable.require(assembly.length==uncompressed,"Wrong decompressed size");
-            byte[] patched=assembly(assembly,a,certificate,routedLoader),compressed=lz4.highCompressor(12).compress(patched);
+            byte[] patched=assembly(assembly,a,certificate,routedLoader,targetPackage),compressed=lz4.highCompressor(12).compress(patched);
             Portable.require(Arrays.equals(patched,lz4.safeDecompressor().decompress(compressed,patched.length)),"LZ4 round trip failed");
             byte[] data=new byte[12+compressed.length];System.arraycopy(original,base+start,data,0,12);System.arraycopy(compressed,0,data,12,compressed.length);
             int updated=start;
