@@ -69,6 +69,7 @@ public final class ApkRewriter {
                 throw new IllegalArgumentException("original launch activity differs");
             // Preserve original component implementation and XR metadata.
             main.removeElementsIf(ApkRewriter::launcherFilter);
+            scopeVrTag(apk, main);
             ResXmlElement app=manifest.getManifestElement().getElement("application");
             Iterator<ResXmlElement> existing=app.getElements();
             while(existing.hasNext()) {
@@ -94,6 +95,51 @@ public final class ApkRewriter {
             receiver.getOrCreateAndroidAttribute("exported",0x01010010).setValueAsBoolean(true);
         }
         manifest.refreshFull();
+    }
+    /**
+     * PICO decides XR-ness per activity first and per application second. An
+     * application-scoped {@code pvr.app.type=vr} marks every activity as VR, so the
+     * 2D bootstrap launcher is never drawn (ViewRootImpl skips hardware draw for VR
+     * activities). Scope the tag to the original launch activity instead: the
+     * launcher then renders as a normal 2D panel and the XR activity stays marked.
+     */
+    static void scopeVrTag(ApkModule apk, ResXmlElement vrActivity) {
+        AndroidManifestBlock manifest=apk.getAndroidManifestBlock();
+        ResXmlElement application=manifest.getManifestElement().getElement("application");
+        if(application==null) return;
+        ResXmlElement found=null;
+        Iterator<ResXmlElement> children=application.getElements();
+        while(children.hasNext()) {
+            ResXmlElement child=children.next();
+            if(!"meta-data".equals(child.getName())) continue;
+            ResXmlAttribute name=child.searchAttributeByName("name");
+            if(name!=null && "pvr.app.type".equals(name.getValueAsString())) { found=child; break; }
+        }
+        if(found==null) return;
+        final ResXmlElement tag=found;
+        ResXmlAttribute source=tag.searchAttributeByName("value");
+        application.removeElementsIf(element -> element==tag);
+        if(hasMetaData(vrActivity,"pvr.app.type")) { manifest.refreshFull(); return; }
+        ResXmlElement scoped=vrActivity.newElement("meta-data");
+        androidString(scoped,"name",0x01010003,"pvr.app.type");
+        ResXmlAttribute value=scoped.getOrCreateAndroidAttribute("value",0x01010024);
+        if(source!=null) {
+            value.setValueType(source.getValueType());
+            value.setData(source.getData());
+        } else {
+            value.setValueAsString("vr");
+        }
+        manifest.refreshFull();
+    }
+    private static boolean hasMetaData(ResXmlElement element,String name) {
+        Iterator<ResXmlElement> children=element.getElements();
+        while(children.hasNext()) {
+            ResXmlElement child=children.next();
+            if(!"meta-data".equals(child.getName())) continue;
+            ResXmlAttribute attribute=child.searchAttributeByName("name");
+            if(attribute!=null && name.equals(attribute.getValueAsString())) return true;
+        }
+        return false;
     }
     public static boolean launcherFilter(ResXmlElement filter) {
         if(!"intent-filter".equals(filter.getName()))return false;
